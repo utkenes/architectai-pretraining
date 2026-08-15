@@ -1,4 +1,4 @@
-"""Corpus statistics calculation and reporting."""
+"""Corpus statistics calculation and per-source reporting."""
 
 from collections import Counter
 from dataclasses import dataclass, field
@@ -11,6 +11,19 @@ class TokenCounter(Protocol):
     """Protocol for optional future tokenizer integration."""
 
     def count_tokens(self, text: str) -> int: ...
+
+
+@dataclass
+class SourceStats:
+    """Per-source statistics for corpus ingestion and processing."""
+
+    source_id: str
+    source_name: str
+    documents_ingested: int = 0
+    documents_rejected: int = 0
+    characters: int = 0
+    words: int = 0
+    duplicates_removed: int = 0
 
 
 @dataclass
@@ -30,6 +43,7 @@ class CorpusStats:
     avg_word_count: float = 0.0
     documents_by_category: dict[str, int] = field(default_factory=dict)
     documents_by_source: dict[str, int] = field(default_factory=dict)
+    source_stats: dict[str, SourceStats] = field(default_factory=dict)
 
     def to_formatted_report(self) -> str:
         """Format the metrics into a human-readable text summary."""
@@ -64,9 +78,21 @@ class CorpusStats:
         for cat, count in sorted(self.documents_by_category.items()):
             lines.append(f"  - {cat}: {count}")
 
-        lines.append("Documents by Source:")
-        for src, count in sorted(self.documents_by_source.items()):
-            lines.append(f"  - {src}: {count}")
+        if self.source_stats:
+            lines.extend(
+                [
+                    "--------------------------------------------------",
+                    "Per-Source Statistics:",
+                ]
+            )
+            for s_id, s_stat in sorted(self.source_stats.items()):
+                lines.append(
+                    f"  - {s_stat.source_name} ({s_id}):\n"
+                    f"      Documents Ingested: {s_stat.documents_ingested} | "
+                    f"Rejected: {s_stat.documents_rejected} | "
+                    f"Duplicates Removed: {s_stat.duplicates_removed}\n"
+                    f"      Characters: {s_stat.characters:,} | Words: {s_stat.words:,}"
+                )
 
         lines.append("==================================================")
         return "\n".join(lines)
@@ -78,9 +104,13 @@ def calculate_stats(
     input_count: int = 0,
     rejected_count: int = 0,
     duplicates_removed: int = 0,
+    per_source_ingested: dict[str, int] | None = None,
+    per_source_rejected: dict[str, int] | None = None,
+    per_source_duplicates: dict[str, int] | None = None,
+    source_names: dict[str, str] | None = None,
     token_counter: TokenCounter | None = None,
 ) -> CorpusStats:
-    """Calculate statistics across train and validation sets."""
+    """Calculate statistics across train and validation sets with per-source metrics."""
     all_docs = train_docs + val_docs
     total_docs = len(all_docs)
 
@@ -97,6 +127,36 @@ def calculate_stats(
     by_category = dict(Counter(d.category for d in all_docs))
     by_source = dict(Counter(d.source_id for d in all_docs))
 
+    # Compute detailed per-source metrics
+    source_stats_map: dict[str, SourceStats] = {}
+    known_sources = set(by_source.keys())
+    if per_source_ingested:
+        known_sources.update(per_source_ingested.keys())
+
+    names_map = source_names or {}
+
+    for s_id in sorted(known_sources):
+        docs_for_source = [d for d in all_docs if d.source_id == s_id]
+        s_chars = sum(len(d.text) for d in docs_for_source)
+        s_words = sum(len(d.text.split()) for d in docs_for_source)
+        ingested = (
+            per_source_ingested.get(s_id, len(docs_for_source))
+            if per_source_ingested
+            else len(docs_for_source)
+        )
+        rejected = per_source_rejected.get(s_id, 0) if per_source_rejected else 0
+        dups = per_source_duplicates.get(s_id, 0) if per_source_duplicates else 0
+
+        source_stats_map[s_id] = SourceStats(
+            source_id=s_id,
+            source_name=names_map.get(s_id, s_id),
+            documents_ingested=ingested,
+            documents_rejected=rejected,
+            characters=s_chars,
+            words=s_words,
+            duplicates_removed=dups,
+        )
+
     return CorpusStats(
         input_documents=input_count or total_docs,
         accepted_documents=total_docs,
@@ -111,4 +171,5 @@ def calculate_stats(
         avg_word_count=avg_words,
         documents_by_category=by_category,
         documents_by_source=by_source,
+        source_stats=source_stats_map,
     )
