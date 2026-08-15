@@ -1,0 +1,55 @@
+# ArchitectAI Pretraining Source Manifest
+# Defines data sources for domain-adaptive pretraining (DAPT) corpus collection.
+
+categories:
+  - id: architecture_patterns
+    name: "Architecture Patterns"
+    description: "Pattern catalogs, structural blueprints, and design topologies (e.g. monoliths, microservices, CQRS, Outbox)."
+  - id: distributed_systems
+    name: "Distributed Systems"
+    description: "Consensus algorithms, replication strategies, partitioning, CAP theorem, and event-driven systems."
+  - id: domain_driven_design
+    name: "Domain-Driven Design"
+    description: "Ubiquitous language, bounded contexts, domain models, aggregates, and strategic design."
+  - id: database_architecture
+    name: "Database Architecture"
+    description: "Storage engines, indexing strategies, transaction isolation, distributed SQL, and caching mechanisms."
+  - id: reliability
+    name: "Reliability & Resilience"
+    description: "SRE principles, fault tolerance, circuit breakers, rate limiting, and graceful degradation."
+  - id: adr
+    name: "Architectural Decision Records"
+    description: "Open ADR repositories detailing context, alternatives, and technical decisions."
+  - id: software_design
+    name: "Software Design"
+    description: "SOLID principles, modular design, clean architecture, component coupling, and API design."
+  - id: cloud_architecture
+    name: "Cloud Architecture"
+    description: "Cloud-native patterns, multi-region deployments, serverless, and infrastructure blueprints."
+
+sources:
+  - id: test_fixtures_local
+    name: "Local Test Fixture Architecture Documents (Test Only)"
+    category: architecture_patterns
+    enabled: true
+    type: local_directory
+    path: "data/raw/manual"
+    license_id: "CC-BY-4.0"
+    url: "file://data/raw/manual"
+    language: en
+    metadata:
+      is_test_fixture: true
+      description: "Local architecture reference documents used exclusively for testing, validation, and pipeline verification."
+
+  # Placeholder definitions for future remote/crawled production sources (disabled until legally reviewed)
+  - id: sample_adr_repo
+    name: "Sample Open ADR Collection (Placeholder)"
+    category: adr
+    enabled: false
+    type: markdown_directory
+    license_id: null  # Must be explicitly verified by legal before enabling for actual training
+    url: null
+    language: en
+    metadata:
+      is_test_fixture: false
+      notes: "Requires legal review before enabling for pretraining."
