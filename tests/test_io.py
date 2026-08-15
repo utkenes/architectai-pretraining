@@ -7,7 +7,7 @@ from architectai_pretraining.models import CorpusDocument
 
 
 @pytest.fixture
-def sample_documents():
+def sample_documents() -> list[CorpusDocument]:
     return [
         CorpusDocument(
             id="doc-1",
@@ -27,8 +27,10 @@ def sample_documents():
     ]
 
 
-def test_write_and_read_jsonl_roundtrip(tmp_path, sample_documents):
-    filepath = tmp_path / "test_corpus.jsonl"
+def test_write_and_read_jsonl_roundtrip(
+    tmp_path: pytest.TempPathFactory, sample_documents: list[CorpusDocument]
+) -> None:
+    filepath = tmp_path / "test_corpus.jsonl"  # type: ignore[operator]
 
     count = write_jsonl(sample_documents, filepath)
     assert count == 2
@@ -41,8 +43,10 @@ def test_write_and_read_jsonl_roundtrip(tmp_path, sample_documents):
     assert "€100" in loaded[1].text
 
 
-def test_streaming_jsonl_io(tmp_path, sample_documents):
-    filepath = tmp_path / "streaming_corpus.jsonl"
+def test_streaming_jsonl_io(
+    tmp_path: pytest.TempPathFactory, sample_documents: list[CorpusDocument]
+) -> None:
+    filepath = tmp_path / "streaming_corpus.jsonl"  # type: ignore[operator]
 
     written = stream_write_jsonl(iter(sample_documents), filepath)
     assert written == 2
@@ -53,8 +57,8 @@ def test_streaming_jsonl_io(tmp_path, sample_documents):
     assert streamed_docs[1] == sample_documents[1]
 
 
-def test_iter_jsonl_malformed_line_raises(tmp_path):
-    filepath = tmp_path / "bad_corpus.jsonl"
+def test_iter_jsonl_malformed_line_raises(tmp_path: pytest.TempPathFactory) -> None:
+    filepath = tmp_path / "bad_corpus.jsonl"  # type: ignore[operator]
     valid_doc = CorpusDocument(
         id="doc-1",
         source_id="src-1",

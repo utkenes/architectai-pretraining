@@ -4,7 +4,7 @@ from architectai_pretraining.dedup import ExactDeduplicator
 from architectai_pretraining.models import CorpusDocument
 
 
-def test_exact_deduplication_removes_identical_docs():
+def test_exact_deduplication_removes_identical_docs() -> None:
     deduper = ExactDeduplicator()
 
     doc1 = CorpusDocument(
@@ -34,7 +34,7 @@ def test_exact_deduplication_removes_identical_docs():
     assert [d.id for d in res.deduplicated_documents] == ["doc-1", "doc-3"]
 
 
-def test_exact_deduplication_whitespace_normalization():
+def test_exact_deduplication_whitespace_normalization() -> None:
     deduper = ExactDeduplicator(normalize_whitespace=True)
 
     doc1 = CorpusDocument(

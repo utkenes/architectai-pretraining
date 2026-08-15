@@ -4,7 +4,7 @@ from architectai_pretraining.models import CorpusDocument
 from architectai_pretraining.quality import QualityGate, QualityGateConfig
 
 
-def test_quality_gate_accepts_valid_document():
+def test_quality_gate_accepts_valid_document() -> None:
     gate = QualityGate(QualityGateConfig(min_char_length=50, min_word_count=10))
     doc = CorpusDocument(
         id="doc-valid",
@@ -21,7 +21,7 @@ def test_quality_gate_accepts_valid_document():
     assert len(res.rejection_reasons) == 0
 
 
-def test_quality_gate_rejects_short_document():
+def test_quality_gate_rejects_short_document() -> None:
     gate = QualityGate(QualityGateConfig(min_char_length=100, min_word_count=20))
     doc = CorpusDocument(
         id="doc-short",
@@ -35,7 +35,7 @@ def test_quality_gate_rejects_short_document():
     assert any("below minimum threshold" in r for r in res.rejection_reasons)
 
 
-def test_quality_gate_rejects_excessive_symbols():
+def test_quality_gate_rejects_excessive_symbols() -> None:
     gate = QualityGate(QualityGateConfig(max_symbol_ratio=0.30))
     doc = CorpusDocument(
         id="doc-symbols",
@@ -49,7 +49,7 @@ def test_quality_gate_rejects_excessive_symbols():
     assert any("Symbol ratio" in r for r in res.rejection_reasons)
 
 
-def test_filter_documents_helper():
+def test_filter_documents_helper() -> None:
     gate = QualityGate(QualityGateConfig(min_char_length=50, min_word_count=5))
     doc1 = CorpusDocument(
         id="doc-1",

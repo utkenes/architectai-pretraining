@@ -4,7 +4,7 @@ from architectai_pretraining.models import CorpusDocument
 from architectai_pretraining.splitter import CorpusSplitter
 
 
-def test_deterministic_split_order_invariance():
+def test_deterministic_split_order_invariance() -> None:
     splitter = CorpusSplitter(train_ratio=0.5, seed=42)
 
     docs = [
@@ -31,7 +31,7 @@ def test_deterministic_split_order_invariance():
     assert len(train_ids_1.intersection(val_ids_1)) == 0
 
 
-def test_splitter_preserves_all_documents():
+def test_splitter_preserves_all_documents() -> None:
     splitter = CorpusSplitter(train_ratio=0.8, seed=42)
     docs = [
         CorpusDocument(

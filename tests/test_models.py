@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from architectai_pretraining.models import CorpusDocument
 
 
-def test_corpus_document_valid_creation():
+def test_corpus_document_valid_creation() -> None:
     doc = CorpusDocument(
         id="doc-101",
         source_id="manual_local_docs",
@@ -27,7 +27,7 @@ def test_corpus_document_valid_creation():
     assert doc.metadata["author"] == "Architect"
 
 
-def test_corpus_document_rejects_empty_text():
+def test_corpus_document_rejects_empty_text() -> None:
     with pytest.raises(ValidationError):
         CorpusDocument(
             id="doc-102",
@@ -37,7 +37,7 @@ def test_corpus_document_rejects_empty_text():
         )
 
 
-def test_corpus_document_json_roundtrip():
+def test_corpus_document_json_roundtrip() -> None:
     doc = CorpusDocument(
         id="doc-103",
         source_id="src-1",
@@ -57,7 +57,7 @@ def test_corpus_document_json_roundtrip():
     assert restored == doc
 
 
-def test_corpus_document_no_instruction_fields():
+def test_corpus_document_no_instruction_fields() -> None:
     doc = CorpusDocument(
         id="doc-104",
         source_id="src-1",
