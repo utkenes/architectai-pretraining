@@ -52,10 +52,16 @@ class LicenseVerificationResult:
 
 def detect_spdx_license(text: str) -> str | None:
     """Identify SPDX license identifier from license text contents."""
+    text_strip = text.strip().upper()
     text_lower = text.lower()
 
-    # Creative Commons licenses - check ShareAlike specifically before standard BY
+    if "MIT OR CC0" in text_strip or "CC0 OR MIT" in text_strip:
+        return "MIT"
+
+    # Creative Commons licenses - check ShareAlike & NonCommercial specifically before standard BY
     if "creative commons" in text_lower or "cc-" in text_lower or "attribution" in text_lower:
+        if "noncommercial" in text_lower or "by-nc" in text_lower or "nc-sa" in text_lower:
+            return "CC-BY-NC-SA-4.0"
         if (
             "attribution-sharealike 4.0" in text_lower
             or "by-sa/4.0" in text_lower
@@ -75,7 +81,7 @@ def detect_spdx_license(text: str) -> str | None:
         if "public domain" in text_lower or "cc0" in text_lower:
             return "CC0-1.0"
 
-    if "mit license" in text_lower or "permission is hereby granted, free of charge" in text_lower:
+    if "mit license" in text_lower or "permission is hereby granted, free of charge" in text_lower or text_strip == "MIT":
         return "MIT"
 
     if "apache license" in text_lower and ("version 2.0" in text_lower or "v2.0" in text_lower):
@@ -103,11 +109,16 @@ def verify_repository_license(
         "LICENSE",
         "LICENSE.md",
         "LICENSE.txt",
+        "LICENCE",
+        "LICENCE.md",
+        "LICENCE.txt",
         "COPYING",
         "LICENSE.rst",
         "LICENSE-2.0.txt",
         "LICENSE-APACHE",
         "LICENSE-MIT",
+        "LICENSE.MIT",
+        "LICENSE.CC0-1.0",
     ]
     found_file: Path | None = None
     for filename in license_files:
@@ -220,7 +231,7 @@ def matches_patterns(
                     return True
         return False
 
-    return filepath.suffix.lower() in {".md", ".markdown", ".txt"}
+    return filepath.suffix.lower() in {".md", ".markdown", ".txt", ".adoc"}
 
 
 def extract_sparse_checkout_dirs(include_patterns: list[str] | None) -> list[str]:
@@ -687,3 +698,4 @@ def load_source_manifest(config_path: str | Path) -> list[SourceConfig]:
         configs.append(config)
 
     return configs
+

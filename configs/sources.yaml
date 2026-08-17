@@ -125,7 +125,7 @@ sources:
     enabled: true
     type: git_repository
     url: "https://github.com/dapr/docs.git"
-    license_id: "CC-BY-4.0"
+    license_id: "CC0-1.0"
     language: en
     include_patterns:
       - "daprdocs/content/en/**/*.md"
@@ -179,6 +179,8 @@ sources:
     include_patterns:
       - "docs/**/*.md"
       - "*.md"
+      - "docs/**/*.adoc"
+      - "*.adoc"
     exclude_patterns:
       - "LICENSE*"
     metadata:
@@ -188,10 +190,10 @@ sources:
   - id: adr_organization_docs
     name: "Architecture Decision Record (ADR) Guides"
     category: adr
-    enabled: true
+    enabled: false
     type: git_repository
     url: "https://github.com/joelparkerhenderson/architecture-decision-record.git"
-    license_id: "MIT"
+    license_id: "CC-BY-NC-SA-4.0"
     language: en
     include_patterns:
       - "**/*.md"
@@ -200,6 +202,7 @@ sources:
     metadata:
       repository_owner: "joelparkerhenderson"
       domain: "architecture decision records"
+      disabled_reason: "Repository LICENSE.md declares CC BY-NC-SA 4.0 containing non-commercial restrictions incompatible with open pretraining distribution."
 
   - id: madr_docs
     name: "Markdown Architectural Decision Records (MADR)"
@@ -223,7 +226,7 @@ sources:
     enabled: true
     type: git_repository
     url: "https://github.com/ddd-crew/free-ddd-learning-resources.git"
-    license_id: "CC-BY-4.0"
+    license_id: "CC-BY-SA-4.0"
     language: en
     include_patterns:
       - "**/*.md"
@@ -244,3 +247,51 @@ sources:
     language: en
     metadata:
       disabled_reason: "License unclear and contains commercial blog posts without explicit open license. Kept disabled per copyright guidelines."
+
+curation:
+  tokenizer:
+    identifier: "Qwen/Qwen2.5-1.5B"
+    revision: "main"
+    fallback_allowed_in_prod: false
+
+  minhash_lsh:
+    num_perm: 128
+    shingle_size: 5
+    similarity_threshold: 0.85
+    num_bands: 16
+    rows_per_band: 8
+
+  balancing:
+    max_source_token_share: 0.30
+    max_category_token_share: 0.40
+    max_organization_token_share: 0.40
+    category_targets:
+      architecture_patterns:
+        min_token_share: 0.10
+      distributed_systems:
+        min_token_share: 0.10
+      cloud_architecture:
+        min_token_share: 0.10
+      database_architecture:
+        min_token_share: 0.05
+      messaging:
+        min_token_share: 0.05
+
+  quality:
+    min_document_score: 0.45
+    weights:
+      technical_vocab_density: 0.25
+      tradeoff_keyword_density: 0.25
+      natural_prose_density: 0.20
+      heading_structure_density: 0.15
+      code_to_prose_balance: 0.15
+
+  code_to_prose:
+    max_code_token_ratio: 0.70
+
+  split:
+    train_ratio: 0.95
+    validation_ratio: 0.05
+    holdout_ratio: 0.00
+    seed: 42
+

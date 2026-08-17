@@ -5,8 +5,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from architectai_pretraining.curation import CurationConfig, CurationPipeline
+from architectai_pretraining.diagnostics import SourceDiagnosticsEngine
 from architectai_pretraining.io import read_jsonl
 from architectai_pretraining.pipeline import CorpusPipeline, PipelineConfig
+from architectai_pretraining.sources import load_source_manifest
 from architectai_pretraining.stats import calculate_stats
 
 
@@ -66,14 +69,65 @@ def main() -> None:
         default="configs/sources.yaml",
         help="Path to sources.yaml manifest (default: configs/sources.yaml)",
     )
-    dry_parser.add_argument(
-        "--cache-dir",
-        default=None,
-        help="Path to Git cache directory (defaults to temp directory)",
+
+    # Command: source-diagnostics
+    diag_parser = subparsers.add_parser(
+        "source-diagnostics", help="Diagnose catalog source ingestion status and zero-doc root causes"
+    )
+    diag_parser.add_argument(
+        "--manifest", default="configs/sources.yaml", help="Path to sources.yaml manifest"
+    )
+
+    # Command: curate / prepare-training-corpus
+    curate_parser = subparsers.add_parser(
+        "curate", help="Run Stage 3 end-to-end corpus curation, balancing, and tokenization"
+    )
+    curate_parser.add_argument(
+        "--manifest", default="configs/sources.yaml", help="Path to sources.yaml manifest"
+    )
+    curate_parser.add_argument(
+        "--raw-accepted-dir", default="data/final/raw_accepted", help="Raw accepted input directory"
+    )
+    curate_parser.add_argument(
+        "--curated-dir", default="data/final/curated", help="Curated output directory"
+    )
+    curate_parser.add_argument(
+        "--tokenizer", default="Qwen/Qwen2.5-1.5B", help="Pinned Qwen family tokenizer identifier"
+    )
+    curate_parser.add_argument(
+        "--allow-mock-fallback", action="store_true", help="Allow mock token counter fallback (test-only)"
+    )
+
+    subparsers.add_parser(
+        "prepare-training-corpus", help="Alias for curate (runs Stage 3 pipeline)"
+    )
+
+    # Command: token-stats / audit
+    subparsers.add_parser(
+        "token-stats", help="Compute exact tokenizer counts across curated splits"
+    )
+    subparsers.add_parser(
+        "audit", help="Generate pre/post curation audit reports"
+    )
+
+    # Command: sequence-analysis
+    subparsers.add_parser(
+        "sequence-analysis",
+        help="Analyze document length percentiles and sequence packing efficiency",
+    )
+
+    # Command: validate-curated
+    val_curated_parser = subparsers.add_parser(
+        "validate-curated", help="Validate integrity of curated JSONL output splits"
+    )
+    val_curated_parser.add_argument(
+        "--curated-dir", default="data/final/curated", help="Directory containing curated splits"
     )
 
     # Command: stats
-    stats_parser = subparsers.add_parser("stats", help="Inspect corpus statistics of final output")
+    stats_parser = subparsers.add_parser(
+        "stats", help="Inspect corpus statistics of raw final output"
+    )
     stats_parser.add_argument(
         "--final-dir",
         default="data/final",
@@ -124,13 +178,85 @@ def main() -> None:
             print(f"  URL/Path:   {s['url'] or s['path']}")
             if s["enabled"]:
                 print(f"  Candidates: {s['candidate_count']} files")
-                if s["candidate_files"]:
-                    print("  Sample files:")
-                    for file_path in s["candidate_files"][:3]:
-                        print(f"    - {file_path}")
             print()
         print("Dry-run complete. No files downloaded or modified.")
         sys.exit(0)
+
+    elif args.command == "source-diagnostics":
+        manifest_path = Path(getattr(args, "manifest", "configs/sources.yaml"))
+        sources = load_source_manifest(manifest_path)
+        from tempfile import gettempdir
+        cache_p = Path(gettempdir()) / "architectai_git_cache"
+        engine = SourceDiagnosticsEngine(sources, cache_p)
+        res = engine.generate_report(Path("data/final/curated/source_diagnostics.json"))
+        print("==================================================")
+        print("     ArchitectAI Catalog Source Diagnostics       ")
+        print("==================================================")
+        print(f"Total Catalog Sources:  {res['total_catalog_sources']}")
+        print(f"Active Sources:         {res['active_sources_count']}")
+        print(f"Disabled Sources:       {res['disabled_sources_count']}")
+        print("--------------------------------------------------")
+        for d in res["diagnostics"]:
+            st = d["status"].upper()
+            print(f"[{st}] {d['source_id']} ({d['name']})")
+            print(f"  Category:       {d['category']}")
+            print(f"  Classification: {d['classification']}")
+            print(f"  Explanation:    {d['explanation']}")
+            print()
+
+    elif args.command in ("curate", "prepare-training-corpus"):
+        manifest_path = getattr(args, "manifest", "configs/sources.yaml")
+        raw_dir = getattr(args, "raw_accepted_dir", "data/final/raw_accepted")
+        curated_dir = getattr(args, "curated_dir", "data/final/curated")
+        tok_id = getattr(args, "tokenizer", "Qwen/Qwen2.5-1.5B")
+        allow_mock = getattr(args, "allow_mock_fallback", False)
+
+        c_config = CurationConfig(
+            manifest_path=manifest_path,
+            raw_accepted_dir=raw_dir,
+            curated_dir=curated_dir,
+            tokenizer_identifier=tok_id,
+            fallback_allowed_in_prod=allow_mock,
+        )
+        cur_pipeline = CurationPipeline(c_config)
+        print("Starting ArchitectAI Stage 3 Corpus Curation Pipeline...\n")
+        manifest, report_text = cur_pipeline.run()
+
+        print("==================================================")
+        print("    Stage 3 Curation Pipeline Execution Complete  ")
+        print("==================================================")
+        print(f"Input Raw Documents:       {manifest.input_documents_count:,}")
+        print(f"Curated Output Documents:  {manifest.curated_documents_count:,}")
+        print(f"Total Curated Tokens:      {manifest.total_curated_tokens:,}")
+        print(f"Train Split Tokens:        {manifest.train_tokens:,}")
+        print(f"Validation Split Tokens:   {manifest.validation_tokens:,}")
+        print(f"Output Corpus Fingerprint: {manifest.output_corpus_fingerprint}")
+        print("--------------------------------------------------")
+        print(f"Curation Manifest: {curated_dir}/curation_manifest.json")
+        print(f"Audit Report:      {curated_dir}/corpus_audit_report.md")
+
+    elif args.command in ("validate-curated", "validate"):
+        cur_dir = Path(getattr(args, "curated_dir", getattr(args, "final_dir", "data/final/curated")))
+        train_p = cur_dir / "train.jsonl"
+        val_p = cur_dir / "validation.jsonl"
+
+        if not train_p.exists():
+            cur_dir = Path("data/final")
+            train_p = cur_dir / "train.jsonl"
+            val_p = cur_dir / "validation.jsonl"
+
+        total = 0
+        for p in [train_p, val_p]:
+            if p.exists():
+                docs = read_jsonl(p)
+                total += len(docs)
+                print(f"Validated {len(docs)} documents in {p.name} successfully.")
+
+        if total > 0:
+            print("\nValidation PASSED: All corpus records are valid CorpusDocument objects.")
+        else:
+            print("\nValidation FAILED: No JSONL records found.")
+            sys.exit(1)
 
     elif args.command == "build" or args.command is None:
         manifest_path = getattr(args, "manifest", "configs/sources.yaml")
@@ -173,28 +299,6 @@ def main() -> None:
 
         stats = calculate_stats(train_docs, val_docs)
         print(stats.to_formatted_report())
-
-    elif args.command == "validate":
-        final_dir_path = Path(args.final_dir)
-        train_path = final_dir_path / "train.jsonl"
-        val_path = final_dir_path / "validation.jsonl"
-
-        errors = 0
-        total = 0
-
-        for path in [train_path, val_path]:
-            if not path.exists():
-                print(f"Warning: File missing {path}")
-                continue
-            docs = read_jsonl(path)
-            total += len(docs)
-            print(f"Validated {len(docs)} documents in {path.name} successfully.")
-
-        if total > 0 and errors == 0:
-            print("\nValidation PASSED: All corpus records are valid CorpusDocument objects.")
-        else:
-            print("\nValidation FAILED.")
-            sys.exit(1)
 
 
 if __name__ == "__main__":

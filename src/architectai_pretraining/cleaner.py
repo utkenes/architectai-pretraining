@@ -79,5 +79,43 @@ class MarkdownCleaner(TextCleaner):
 
     def clean_text(self, text: str) -> str:
         cleaned = super().clean_text(text)
-        # Additional markdown-specific cleanup (e.g. normalize bullet list markers if needed)
         return cleaned
+
+
+class BoilerplateCleaner:
+    """Detects and strips repeated boilerplate blocks (KEP headers, footers, badges)."""
+
+    def __init__(self) -> None:
+        self.boilerplate_blocks_removed: int = 0
+        self.characters_removed: int = 0
+        self.documents_affected: int = 0
+
+    def clean_document(self, doc: CorpusDocument) -> CorpusDocument:
+        text = doc.text
+        original_len = len(text)
+        blocks_removed = 0
+
+        # 1. Strip Markdown badges
+        new_text, n1 = re.subn(r"\[!\[.*?\]\(.*?\)]\(.*?\)\s*", "", text)
+        blocks_removed += n1
+
+        # 2. Strip KEP YAML frontmatter headers if present at top
+        new_text, n2 = re.subn(
+            r"^---\s*\ntitle:[\s\S]*?\n---\s*\n", "", new_text, flags=re.MULTILINE
+        )
+        blocks_removed += n2
+
+        # 3. Strip standard HTML comment boilerplate
+        new_text, n3 = re.subn(r"<!--[\s\S]*?-->\s*", "", new_text)
+        blocks_removed += n3
+
+        new_text = new_text.strip()
+        diff_len = original_len - len(new_text)
+
+        if blocks_removed > 0 and diff_len > 0:
+            self.boilerplate_blocks_removed += blocks_removed
+            self.characters_removed += diff_len
+            self.documents_affected += 1
+            return doc.model_copy(update={"text": new_text})
+
+        return doc
