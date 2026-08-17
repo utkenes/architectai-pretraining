@@ -216,6 +216,10 @@ def matches_patterns(
 
     name = filepath.name
 
+    norm_str = str(filepath).replace("\\", "/").lower()
+    if "data/benchmark" in norm_str or "benchmark/" in norm_str:
+        return False
+
     if exclude_patterns:
         for pat in exclude_patterns:
             if fnmatch.fnmatch(rel_str, pat) or fnmatch.fnmatch(name, pat) or rel_path.match(pat):

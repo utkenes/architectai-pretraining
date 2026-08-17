@@ -146,8 +146,115 @@ def main() -> None:
         default="data/final",
         help="Directory containing train.jsonl and validation.jsonl (default: data/final)",
     )
+    # Command: benchmark
+    bench_parser = subparsers.add_parser(
+        "benchmark", help="ArchitectAI Stage 4 Baseline Benchmark & Evaluation Harness"
+    )
+    bench_parser.add_argument(
+        "action",
+        nargs="?",
+        default="baseline",
+        choices=["validate", "contamination-check", "run", "report", "baseline"],
+        help="Benchmark action to perform (default: baseline)",
+    )
+    bench_parser.add_argument(
+        "--dataset", default="data/benchmark/architectai_v1.jsonl", help="Path to benchmark JSONL dataset"
+    )
+    bench_parser.add_argument(
+        "--corpus-dir", default="data/final/curated", help="Path to training corpus for contamination checking"
+    )
+    bench_parser.add_argument(
+        "--results-dir", default="data/benchmark/results/baseline", help="Directory to save benchmark results"
+    )
+    bench_parser.add_argument(
+        "--model", default="Qwen/Qwen3-8B", help="Base Qwen model identifier"
+    )
+    bench_parser.add_argument(
+        "--tokenizer", default="Qwen/Qwen3-8B", help="Tokenizer identifier"
+    )
+    bench_parser.add_argument(
+        "--quantization", default="none", choices=["none", "4bit", "8bit"], help="Inference quantization mode"
+    )
+    bench_parser.add_argument(
+        "--device", default="cuda", help="Inference device (cuda/cpu)"
+    )
+    bench_parser.add_argument(
+        "--mock", action="store_true", help="Run using mock inference for infrastructure validation"
+    )
 
     args = parser.parse_args()
+
+    if args.command == "benchmark":
+        from architectai_pretraining.benchmark.contamination import check_benchmark_against_corpus
+        from architectai_pretraining.benchmark.dataset import load_benchmark_dataset
+        from architectai_pretraining.benchmark.models import InferenceConfig
+        from architectai_pretraining.benchmark.report import generate_benchmark_reports
+        from architectai_pretraining.benchmark.runner import BenchmarkRunner
+
+        dataset_path = Path(args.dataset)
+        results_path = Path(args.results_dir)
+        corpus_path = Path(args.corpus_dir)
+
+        print(f"Loading ArchitectAI Benchmark dataset from {dataset_path}...")
+        dataset = load_benchmark_dataset(dataset_path)
+
+        cat_dist = dataset.get_category_distribution()
+        diff_dist = dataset.get_difficulty_distribution()
+
+        print("  Benchmark Version:    architectai-bench-v1")
+        print(f"  Benchmark Fingerprint: {dataset.fingerprint}")
+        print(f"  Total Scenarios:      {len(dataset.samples)}")
+        print(f"  Difficulty Specs:     {diff_dist}")
+        print(f"  Categories Count:     {len(cat_dist)}")
+        print()
+
+        if args.action in ("contamination-check", "baseline"):
+            print(f"Checking benchmark contamination against corpus directory '{corpus_path}'...")
+            contam_res = check_benchmark_against_corpus(dataset, corpus_path)
+            print(f"  Contamination Rate:   {contam_res.contamination_rate:.2%}")
+            print(f"  Contaminated Items:   {contam_res.contaminated_scenarios}")
+            if contam_res.contaminated_scenarios > 0:
+                print("  WARNING: Contaminated scenarios detected!")
+                for item in contam_res.flagged_items:
+                    print(f"    - {item['sample_id']} <-> {item['corpus_doc_id']}: {item['reason']}")
+            else:
+                print("  Clean: Zero benchmark contamination found in training corpus.")
+            print()
+
+        if args.action in ("run", "baseline"):
+            inf_config = InferenceConfig(
+                model_identifier=args.model,
+                tokenizer_identifier=args.tokenizer,
+                quantization=args.quantization,
+                device=args.device,
+            )
+
+            print(f"Running benchmark inference (Mock={args.mock}, Model='{args.model}', Quantization='{args.quantization}')...")
+            runner = BenchmarkRunner(
+                dataset=dataset,
+                config=inf_config,
+                results_dir=results_path,
+                use_mock=args.mock,
+            )
+            bench_manifest, evaluations = runner.run()
+
+            raw_outputs = list(runner._load_completed_raw_outputs().values())
+            report_p, failure_p = generate_benchmark_reports(dataset, evaluations, raw_outputs, bench_manifest, results_path)
+
+            print("\n==================================================")
+            print("    Stage 4 Baseline Benchmark Complete            ")
+            print("==================================================")
+            print(f"Completed Scenarios: {bench_manifest.completed_count}/{bench_manifest.scenario_count}")
+            print(f"Mock Execution Mode: {bench_manifest.is_mock_run}")
+            print(f"Baseline Manifest:   {results_path}/baseline_manifest.json")
+            print(f"Main Report:         {report_p}")
+            print(f"Failure Modes Analysis: {failure_p}")
+            print(f"Human Review File:   {results_path}/human_review.jsonl")
+            print("--------------------------------------------------")
+            if bench_manifest.ready_for_stage_5:
+                print("READY_FOR_STAGE_5_DAPT=true")
+            else:
+                print("READY_FOR_STAGE_5_DAPT=false (Mock mode or incomplete execution)")
 
     if args.command == "dry-run" or (args.command == "build" and getattr(args, "dry_run", False)):
         manifest_path = getattr(args, "manifest", "configs/sources.yaml")
