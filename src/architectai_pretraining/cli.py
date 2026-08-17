@@ -188,10 +188,11 @@ def main() -> None:
     dapt_actions = dapt_parser.add_subparsers(dest="dapt_action", required=True)
     dapt_actions.add_parser("preflight", help="Inspect GPU and dependency capability")
     dapt_verify = dapt_actions.add_parser("verify-data", help="Verify a Colab dataset package before model loading")
-    dapt_verify.add_argument("--manifest", required=True, help="Path to architectai_dapt_dataset_v1.zip")
+    dapt_verify.add_argument("--manifest", required=True, help="Path to checksum-verified dataset archive")
     dapt_package = dapt_actions.add_parser("package-data", help="Create checksum-verified curated dataset package")
     dapt_package.add_argument("--curated-dir", default="data/final/curated")
-    dapt_package.add_argument("--output", default="data/training/architectai_dapt_dataset_v1.zip")
+    dapt_package.add_argument("--output", default="data/training/architectai_dapt_dataset_v2.zip")
+    dapt_package.add_argument("--build-git-sha", default=None, help="Optional explicit build SHA; defaults to git rev-parse HEAD")
     dapt_pack = dapt_actions.add_parser("pack", help="Prepare deterministic causal-LM train and validation JSONL")
     dapt_pack.add_argument("--curated-dir", default="data/final/curated")
     dapt_pack.add_argument("--output-dir", default="data/training/packed")
@@ -223,7 +224,7 @@ def main() -> None:
         elif args.dapt_action == "package-data":
             from architectai_pretraining.training.package import create_dataset_package
 
-            print(json.dumps(create_dataset_package(args.curated_dir, args.output), indent=2))
+            print(json.dumps(create_dataset_package(args.curated_dir, args.output, args.build_git_sha), indent=2))
         elif args.dapt_action == "pack":
             from architectai_pretraining.tokenizer import HuggingFaceTokenCounter
             from architectai_pretraining.training.data import pack_documents

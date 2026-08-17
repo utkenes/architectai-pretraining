@@ -15,7 +15,7 @@ This report consolidates the reproducibility, corpus, licensing, benchmark-isola
 
 | Field | Value |
 |---|---|
-| Build git SHA | `35c27f7a42cb28bc197c4f16a9b58245c27746ac` |
+| Build git SHA | Recorded automatically from `git rev-parse HEAD` when the immutable v2 package is created |
 | Model/tokenizer | `Qwen/Qwen3-8B` |
 | Tokenizer revision | `main` |
 | Split and MinHash hashing | SHA-256, process-independent |

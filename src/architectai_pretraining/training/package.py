@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import subprocess
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,14 +17,25 @@ def sha256_file(path: str | Path) -> str:
     return hasher.hexdigest()
 
 
+def current_git_head() -> str:
+    """Return the exact repository commit used to create an immutable package."""
+    result = subprocess.run(
+        ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        raise RuntimeError("Cannot create a production dataset package without git HEAD.")
+    return result.stdout.strip()
+
+
 def create_dataset_package(
     curated_dir: str | Path,
     output_path: str | Path,
-    build_git_sha: str = "unknown",
+    build_git_sha: str | None = None,
     dataset_version: str = "architectai_dapt_dataset_v2",
     training_dir: str | Path = "data/training",
 ) -> dict[str, Any]:
     """Package immutable curated and packed metadata; raw clones stay excluded."""
+    resolved_git_sha = build_git_sha or current_git_head()
     source = Path(curated_dir)
     training = Path(training_dir)
     required = ["train.jsonl", "validation.jsonl", "curation_manifest.json"]
@@ -49,7 +61,7 @@ def create_dataset_package(
         "validation_tokens": manifest["validation_tokens"],
         "train_documents": manifest["train_documents_count"],
         "validation_documents": manifest["validation_documents_count"],
-        "build_git_sha": build_git_sha,
+        "build_git_sha": resolved_git_sha,
         "sequence_length": 2048,
         "files": file_hashes,
     }
