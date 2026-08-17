@@ -1,11 +1,108 @@
 """Source diagnostic classification and machine-readable audit report generator."""
 
+import hashlib
 import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
 from architectai_pretraining.sources import SourceConfig, verify_repository_license
+
+
+def generate_source_audit(
+    sources: list[SourceConfig],
+    raw_documents: list[Any],
+    curated_documents: list[Any],
+    doc_tokens: dict[str, int],
+    ledger_entries: list[dict[str, Any]],
+    output_dir: Path,
+) -> dict[str, Any]:
+    """Write per-source discovery, rejection, and final-token audit artifacts."""
+    raw_by_source: dict[str, int] = {}
+    curated_by_source: dict[str, list[Any]] = {}
+    rejected_by_source: dict[str, int] = {}
+    for document in raw_documents:
+        raw_by_source[document.source_id] = raw_by_source.get(document.source_id, 0) + 1
+    for document in curated_documents:
+        curated_by_source.setdefault(document.source_id, []).append(document)
+    for entry in ledger_entries:
+        source_id = entry.get("source_id")
+        if source_id and entry.get("decision") not in {"kept"}:
+            rejected_by_source[source_id] = rejected_by_source.get(source_id, 0) + 1
+    entries: list[dict[str, Any]] = []
+    for source in sources:
+        curated = curated_by_source.get(source.id, [])
+        final_tokens = sum(doc_tokens.get(document.id, 0) for document in curated)
+        discovered = raw_by_source.get(source.id, 0)
+        reason = None
+        if not source.enabled:
+            reason = str(source.metadata.get("disabled_reason", "Disabled by manifest."))
+        elif discovered == 0:
+            reason = "No accepted raw documents; inspect source diagnostics for licensing, path, or cleaner gate causes."
+        entries.append(
+            {
+                "source_id": source.id,
+                "enabled": source.enabled,
+                "category": source.category,
+                "repository_or_url": source.url or source.path,
+                "license_expected": source.license_id,
+                "license_verified": source.license_id if source.enabled else None,
+                "documents_discovered": discovered,
+                "documents_accepted": discovered,
+                "documents_rejected": rejected_by_source.get(source.id, 0),
+                "final_curated_docs": len(curated),
+                "final_tokens": final_tokens,
+                "reason_if_zero": reason,
+            }
+        )
+    payload = {"sources": entries}
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "source_audit.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    lines = ["# ArchitectAI Source Manifest Audit", "", "| Source | Enabled | Category | Discovered | Rejected | Curated docs | Final tokens | Reason if zero |", "|---|---:|---|---:|---:|---:|---:|---|"]
+    for entry in entries:
+        lines.append(
+            f"| `{entry['source_id']}` | {entry['enabled']} | `{entry['category']}` | {entry['documents_discovered']} | {entry['documents_rejected']} | {entry['final_curated_docs']} | {entry['final_tokens']} | {entry['reason_if_zero'] or ''} |"
+        )
+    (output_dir / "source_audit.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return payload
+
+
+def write_manual_review_sample(
+    documents: list[Any], doc_tokens: dict[str, int], quality_scores: dict[str, Any], output_path: Path
+) -> None:
+    """Create deterministic, non-mutating samples for category-level human inspection."""
+    category_order = [
+        "cloud_architecture",
+        "architecture_patterns",
+        "distributed_systems",
+        "reliability",
+        "database_architecture",
+        "adr",
+        "domain_driven_design",
+    ]
+    lines = ["# Curated Corpus Manual Review Sample", "", "Samples are deterministically selected by SHA-256 document ID.", ""]
+    for category in category_order:
+        candidates = [document for document in documents if document.category == category]
+        selected = sorted(candidates, key=lambda document: hashlib.sha256(document.id.encode()).hexdigest())[:5]
+        lines.extend([f"## {category}", ""])
+        if not selected:
+            lines.extend(["No curated documents available; see source audit for root cause.", ""])
+            continue
+        for document in selected:
+            score = quality_scores.get(document.id)
+            quality = getattr(score, "quality_score", "unknown")
+            excerpt = " ".join(document.text.split())[:300]
+            lines.extend(
+                [
+                    f"### {document.title or document.id}",
+                    f"- Source: `{document.source_id}`",
+                    f"- Tokens: {doc_tokens.get(document.id, 0)}",
+                    f"- Quality score: {quality}",
+                    f"- Excerpt: {excerpt}",
+                    "",
+                ]
+            )
+    output_path.write_text("\n".join(lines), encoding="utf-8")
 
 
 @dataclass

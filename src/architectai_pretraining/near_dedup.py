@@ -26,11 +26,18 @@ class NearDedupResult:
     params: dict[str, Any] = field(default_factory=dict)
 
 
-def _get_shingles(text: str, shingle_size: int = 5) -> set[str]:
+def _get_shingles(text: str, shingle_size: int = 5, max_shingles: int = 512) -> set[str]:
     words = re.findall(r"\b\w+\b", text.lower())
     if len(words) < shingle_size:
         return {" ".join(words)} if words else set()
-    return {" ".join(words[i : i + shingle_size]) for i in range(len(words) - shingle_size + 1)}
+    positions = range(len(words) - shingle_size + 1)
+    # Very large documentation pages can contain tens of thousands of shingles.
+    # Evenly spaced deterministic sampling preserves corpus-wide scalability while
+    # avoiding a data-size-dependent quadratic CPU surprise during curation.
+    if len(words) > max_shingles + shingle_size:
+        stride = max(1, (len(words) - shingle_size + 1) // max_shingles)
+        positions = range(0, len(words) - shingle_size + 1, stride)
+    return {" ".join(words[i : i + shingle_size]) for i in positions}
 
 
 _MERSENNE_PRIME = 2147483647
@@ -53,7 +60,12 @@ def _minhash_signature(
         return [0] * num_perm
 
     sig = [_MAX_HASH] * num_perm
-    shingle_hashes = [hash(s) & 0x7FFFFFFF for s in shingles]
+    # Python's hash() is intentionally randomized between processes. MinHash must
+    # use a portable digest or near-duplicate decisions can alter corpus outputs.
+    shingle_hashes = [
+        int.from_bytes(hashlib.sha256(shingle.encode()).digest()[:8], "big") & 0x7FFFFFFF
+        for shingle in shingles
+    ]
 
     for h in shingle_hashes:
         for i in range(num_perm):
@@ -81,6 +93,7 @@ class MinHashLSHDeduplicator:
         num_bands: int = 16,
         rows_per_band: int = 8,
         seed: int = 42,
+        max_shingles: int = 512,
     ) -> None:
         self.num_perm = num_perm
         self.shingle_size = shingle_size
@@ -88,6 +101,7 @@ class MinHashLSHDeduplicator:
         self.num_bands = num_bands
         self.rows_per_band = rows_per_band
         self.seed = seed
+        self.max_shingles = max_shingles
         self.coeff_a, self.coeff_b = _get_hash_coefficients(num_perm, seed)
 
     def deduplicate(
@@ -106,7 +120,7 @@ class MinHashLSHDeduplicator:
         # 1. Compute MinHash signatures
         signatures: dict[str, list[int]] = {}
         for doc in docs:
-            shingles = _get_shingles(doc.text, self.shingle_size)
+            shingles = _get_shingles(doc.text, self.shingle_size, self.max_shingles)
             signatures[doc.id] = _minhash_signature(
                 shingles, self.coeff_a, self.coeff_b, self.num_perm
             )
@@ -226,4 +240,5 @@ class MinHashLSHDeduplicator:
             "similarity_threshold": self.similarity_threshold,
             "num_bands": self.num_bands,
             "rows_per_band": self.rows_per_band,
+            "max_shingles": self.max_shingles,
         }

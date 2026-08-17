@@ -6,12 +6,17 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import mkdtemp
 from typing import Any
 
 from architectai_pretraining.balance import CorpusBalancer
 from architectai_pretraining.cleaner import BoilerplateCleaner
 from architectai_pretraining.code_prose import CodeProseAnalyzer
-from architectai_pretraining.diagnostics import SourceDiagnosticsEngine
+from architectai_pretraining.diagnostics import (
+    SourceDiagnosticsEngine,
+    generate_source_audit,
+    write_manual_review_sample,
+)
 from architectai_pretraining.io import read_jsonl, write_jsonl
 from architectai_pretraining.manifest import CurationManifest, compute_corpus_fingerprint
 from architectai_pretraining.models import CorpusDocument
@@ -25,6 +30,7 @@ from architectai_pretraining.sequence import (
 )
 from architectai_pretraining.sources import load_source_manifest
 from architectai_pretraining.tokenizer import (
+    CachingTokenCounter,
     HuggingFaceTokenCounter,
     MockTokenCounter,
     TokenCounter,
@@ -48,6 +54,9 @@ class CurationConfig:
     validation_ratio: float = 0.05
     holdout_ratio: float = 0.00
     seed: int = 42
+    max_source_token_share: float = 0.30
+    max_category_token_share: float = 0.40
+    max_organization_token_share: float = 0.40
 
 
 class CurationPipeline:
@@ -106,6 +115,10 @@ class CurationPipeline:
                 token_counter = MockTokenCounter()
         else:
             token_counter = MockTokenCounter()
+
+        # The same document is measured repeatedly by quality, balance, reports,
+        # and splits. Cache exact counts for this build; no approximate fallback.
+        token_counter = CachingTokenCounter(token_counter)
 
         from tempfile import gettempdir
 
@@ -230,9 +243,9 @@ class CurationPipeline:
         doc_tokens_map = {doc.id: token_counter.count(doc.text) for doc in near_deduped_docs}
 
         balancer = CorpusBalancer(
-            max_source_token_share=0.30,
-            max_category_token_share=0.40,
-            max_organization_token_share=0.40,
+            max_source_token_share=self.config.max_source_token_share,
+            max_category_token_share=self.config.max_category_token_share,
+            max_organization_token_share=self.config.max_organization_token_share,
         )
         bal_res = balancer.balance(
             near_deduped_docs, doc_tokens_map, doc_quality_scores
@@ -243,7 +256,7 @@ class CurationPipeline:
                 {
                     "document_id": doc.id,
                     "decision": "balanced_out",
-                    "reason": f"Source token cap exceeded for source '{doc.source_id}'",
+                    "reason": "Removed by final-corpus concentration balancing.",
                     "source_id": doc.source_id,
                 }
             )
@@ -271,10 +284,11 @@ class CurationPipeline:
         train_curated_docs: list[CorpusDocument] = []
         val_curated_docs: list[CorpusDocument] = []
 
-        for group in cluster_doc_groups:
+        for group in sorted(cluster_doc_groups, key=lambda items: min(item.id for item in items)):
             primary_doc = group[0]
-            # Use deterministic hash of primary_doc to assign group
-            h_val = (hash(primary_doc.id) % 10000) / 10000.0
+            # SHA-256 is stable across Python processes, hosts, and run times.
+            split_key = f"{self.config.seed}:{primary_doc.id}".encode()
+            h_val = int.from_bytes(hashlib.sha256(split_key).digest()[:8], "big") / 2**64
             if h_val < self.config.train_ratio:
                 train_curated_docs.extend(group)
             else:
@@ -374,16 +388,37 @@ class CurationPipeline:
         )
 
         # Write Output Files
+        # Build output files in a sibling temporary directory then atomically replace
+        # individual artifacts. A failed build cannot leave partial JSONL files behind.
         self.curated_dir.mkdir(parents=True, exist_ok=True)
-        write_jsonl(train_curated_docs, self.curated_dir / "train.jsonl")
-        write_jsonl(val_curated_docs, self.curated_dir / "validation.jsonl")
-        manifest.save(self.curated_dir / "curation_manifest.json")
+        staging_dir = Path(mkdtemp(prefix="architectai-curation-", dir=self.curated_dir.parent))
+        write_jsonl(train_curated_docs, staging_dir / "train.jsonl")
+        write_jsonl(val_curated_docs, staging_dir / "validation.jsonl")
+        manifest.save(staging_dir / "curation_manifest.json")
 
         # Write Curation Decision Ledger
-        ledger_path = self.curated_dir / "curation_ledger.jsonl"
+        ledger_path = staging_dir / "curation_ledger.jsonl"
         with ledger_path.open("w", encoding="utf-8") as f:
             for entry in ledger_entries:
                 f.write(json.dumps(entry) + "\n")
+
+        for name in ("train.jsonl", "validation.jsonl", "curation_manifest.json", "curation_ledger.jsonl"):
+            (staging_dir / name).replace(self.curated_dir / name)
+        staging_dir.rmdir()
+        generate_source_audit(
+            self.sources,
+            raw_docs,
+            curated_docs,
+            doc_tokens_map,
+            ledger_entries,
+            self.curated_dir,
+        )
+        write_manual_review_sample(
+            curated_docs,
+            doc_tokens_map,
+            doc_quality_scores,
+            self.curated_dir / "manual_review_sample.md",
+        )
 
         # Evaluate Readiness
         has_fixture_tok = any(d.source_id == "test_fixtures_local" for d in curated_docs)
