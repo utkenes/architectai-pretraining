@@ -250,7 +250,7 @@ sources:
 
 curation:
   tokenizer:
-    identifier: "Qwen/Qwen2.5-1.5B"
+    identifier: "Qwen/Qwen3-8B"
     revision: "main"
     fallback_allowed_in_prod: false
 
@@ -294,4 +294,7 @@ curation:
     validation_ratio: 0.05
     holdout_ratio: 0.00
     seed: 42
+
+
+
 

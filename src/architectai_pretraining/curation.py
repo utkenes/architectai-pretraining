@@ -41,7 +41,7 @@ class CurationConfig:
     curated_dir: str | Path = "data/final/curated"
     cache_dir: str | Path | None = None
     use_real_tokenizer: bool = True
-    tokenizer_identifier: str = "Qwen/Qwen2.5-1.5B"
+    tokenizer_identifier: str = "Qwen/Qwen3-8B"
     tokenizer_revision: str = "main"
     fallback_allowed_in_prod: bool = False
     train_ratio: float = 0.95
@@ -302,7 +302,7 @@ class CurationPipeline:
         raw_tokens = sum(token_counter.count(d.text) for d in raw_docs)
 
         length_percentiles = compute_length_percentiles(curated_tokens_list)
-        seq_eval_2048 = evaluate_context_length(curated_tokens_list, 2048)
+        seq_evals = [evaluate_context_length(curated_tokens_list, cl) for cl in [512, 1024, 2048, 4096]]
 
         # Compute output fingerprint
         output_fingerprint = compute_corpus_fingerprint(curated_docs, "curated_stage3")
@@ -404,10 +404,11 @@ class CurationPipeline:
             conc_before=bal_res.concentration_before,
             conc_after=bal_res.concentration_after,
             percentiles=length_percentiles,
-            seq_eval_2048=seq_eval_2048,
+            seq_evals=seq_evals,
             readiness=readiness,
             output_path=self.curated_dir / "corpus_audit_report.md",
         )
 
         return manifest, report_txt
+
 

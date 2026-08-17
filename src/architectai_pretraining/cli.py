@@ -92,14 +92,17 @@ def main() -> None:
         "--curated-dir", default="data/final/curated", help="Curated output directory"
     )
     curate_parser.add_argument(
-        "--tokenizer", default="Qwen/Qwen2.5-1.5B", help="Pinned Qwen family tokenizer identifier"
+        "--tokenizer", default="Qwen/Qwen3-8B", help="Pinned Qwen family tokenizer identifier"
     )
     curate_parser.add_argument(
         "--allow-mock-fallback", action="store_true", help="Allow mock token counter fallback (test-only)"
     )
 
     subparsers.add_parser(
-        "prepare-training-corpus", help="Alias for curate (runs Stage 3 pipeline)"
+        "prepare-training-corpus",
+        parents=[curate_parser],
+        add_help=False,
+        help="Alias for curate (runs Stage 3 pipeline)",
     )
 
     # Command: token-stats / audit
@@ -208,7 +211,7 @@ def main() -> None:
         manifest_path = getattr(args, "manifest", "configs/sources.yaml")
         raw_dir = getattr(args, "raw_accepted_dir", "data/final/raw_accepted")
         curated_dir = getattr(args, "curated_dir", "data/final/curated")
-        tok_id = getattr(args, "tokenizer", "Qwen/Qwen2.5-1.5B")
+        tok_id = getattr(args, "tokenizer", "Qwen/Qwen3-8B")
         allow_mock = getattr(args, "allow_mock_fallback", False)
 
         c_config = CurationConfig(
@@ -303,3 +306,6 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+
+# Qwen3 update
