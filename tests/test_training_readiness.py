@@ -5,6 +5,7 @@ from architectai_pretraining.models import CorpusDocument
 from architectai_pretraining.scoring import DocumentQualityScore
 from architectai_pretraining.tokenizer import MockTokenCounter
 from architectai_pretraining.training.data import pack_documents
+from architectai_pretraining.training.runner import discover_lora_targets
 from architectai_pretraining.training.smoke import validate_causal_lm_batch
 
 
@@ -61,3 +62,18 @@ def test_batch_validator_rejects_all_masked_labels() -> None:
         assert "All labels" in str(error)
     else:
         raise AssertionError("Expected invalid masked batch to be rejected")
+
+
+class _NamedModuleModel:
+    def named_modules(self) -> list[tuple[str, object]]:
+        return [("layers.0.self_attn.q_proj", object()), ("layers.0.self_attn.v_proj", object())]
+
+
+def test_lora_target_discovery_validates_runtime_modules() -> None:
+    assert discover_lora_targets(_NamedModuleModel(), ["q_proj", "v_proj"]) == ["q_proj", "v_proj"]
+    try:
+        discover_lora_targets(_NamedModuleModel(), ["not_a_projection"])
+    except ValueError as error:
+        assert "absent" in str(error)
+    else:
+        raise AssertionError("Missing target module should fail before training.")

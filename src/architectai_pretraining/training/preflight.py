@@ -20,6 +20,8 @@ def inspect_environment() -> dict[str, Any]:
         "torch": _version("torch"),
         "transformers": _version("transformers"),
         "accelerate": _version("accelerate"),
+        "peft": _version("peft"),
+        "datasets": _version("datasets"),
         "bitsandbytes": _version("bitsandbytes"),
         "gpu": None,
         "vram_gb": 0.0,
@@ -28,6 +30,8 @@ def inspect_environment() -> dict[str, Any]:
         "recommended_dtype": "float32",
         "full_parameter_8b_feasible": False,
         "recommended_smoke_mode": "gpu_required",
+        "recommended_train_batch_size": None,
+        "compute_capability": None,
     }
     try:
         import torch  # type: ignore[import-not-found]
@@ -38,8 +42,10 @@ def inspect_environment() -> dict[str, Any]:
             result["gpu"] = props.name
             result["vram_gb"] = round(props.total_memory / 1024**3, 1)
             result["bf16_supported"] = bool(torch.cuda.is_bf16_supported())
+            result["compute_capability"] = ".".join(map(str, torch.cuda.get_device_capability(0)))
             result["recommended_dtype"] = "bfloat16" if result["bf16_supported"] else "float16"
             result["recommended_smoke_mode"] = "qlora_or_smaller_model"
+            result["recommended_train_batch_size"] = 1 if result["vram_gb"] < 24 else 2
             # Full optimizer states and activations make 16 GB class GPUs unsuitable.
             result["full_parameter_8b_feasible"] = result["vram_gb"] >= 80.0
     except ImportError:

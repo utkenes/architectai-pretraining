@@ -20,19 +20,25 @@ def create_dataset_package(
     curated_dir: str | Path,
     output_path: str | Path,
     build_git_sha: str = "unknown",
+    dataset_version: str = "architectai_dapt_dataset_v2",
+    training_dir: str | Path = "data/training",
 ) -> dict[str, Any]:
-    """Package only curated training artifacts; raw clones and benchmarks are excluded."""
+    """Package immutable curated and packed metadata; raw clones stay excluded."""
     source = Path(curated_dir)
+    training = Path(training_dir)
     required = ["train.jsonl", "validation.jsonl", "curation_manifest.json"]
     missing = [name for name in required if not (source / name).is_file()]
     if missing:
         raise FileNotFoundError(f"Cannot package missing curated artifacts: {', '.join(missing)}")
     manifest = json.loads((source / "curation_manifest.json").read_text(encoding="utf-8"))
-    files = required + ["corpus_audit_report.md", "readiness_report.json", "readiness_report.md"]
+    files = required + ["corpus_audit_report.md", "source_audit.json", "source_audit.md", "license_audit.json", "license_audit.md"]
     present = [name for name in files if (source / name).is_file()]
     file_hashes = {name: sha256_file(source / name) for name in present}
+    training_files = ["readiness_report.json", "readiness_report.md", "final_readiness_report.json", "final_readiness_report.md", "packed/train_manifest.json", "packed/validation_manifest.json"]
+    present_training = [name for name in training_files if (training / name).is_file()]
+    file_hashes.update({f"training/{name}": sha256_file(training / name) for name in present_training})
     package_manifest: dict[str, Any] = {
-        "dataset_version": "architectai_dapt_dataset_v1",
+        "dataset_version": dataset_version,
         "created_at": datetime.now(UTC).isoformat(),
         "curated_fingerprint": manifest["output_corpus_fingerprint"],
         "train_fingerprint": sha256_file(source / "train.jsonl"),
@@ -44,6 +50,7 @@ def create_dataset_package(
         "train_documents": manifest["train_documents_count"],
         "validation_documents": manifest["validation_documents_count"],
         "build_git_sha": build_git_sha,
+        "sequence_length": 2048,
         "files": file_hashes,
     }
     target = Path(output_path)
@@ -51,6 +58,8 @@ def create_dataset_package(
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for name in present:
             archive.write(source / name, arcname=name)
+        for name in present_training:
+            archive.write(training / name, arcname=f"training/{name}")
         archive.writestr("dataset_manifest.json", json.dumps(package_manifest, indent=2))
     package_manifest["package_sha256"] = sha256_file(target)
     Path(f"{target}.sha256").write_text(f"{package_manifest['package_sha256']}  {target.name}\n", encoding="utf-8")

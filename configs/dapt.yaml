@@ -24,5 +24,24 @@ training:
   eval_steps: 10
   save_steps: 10
   max_steps: 20
+  per_device_train_batch_size: 1
+  per_device_eval_batch_size: 1
+  safety_grad_norm: 1000.0
+optimizer:
+  name: "adamw_torch"
+scheduler:
+  name: "linear"
 strategy:
-  mode: "undecided" # choose full_parameter, lora, or qlora after Colab GPU detection
+  mode: "undecided" # explicitly select full_parameter, lora, or qlora after GPU detection
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules: null # discovered and validated against the loaded Qwen3 architecture
+quantization:
+  qlora_load_in_4bit: true
+checkpointing:
+  save_optimizer_state: true
+  save_scheduler_state: true
+evaluation:
+  max_validation_batches: 8

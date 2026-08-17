@@ -24,10 +24,11 @@ def validate_causal_lm_batch(batch: dict[str, list[list[int]]], vocab_size: int)
             raise ValueError("All labels are -100; batch cannot produce a loss.")
 
 
-def validate_loss_and_gradient(loss: float, gradient_norm: float, max_grad_norm: float) -> None:
+def validate_loss_and_gradient(loss: float, gradient_norm: float, safety_grad_norm: float) -> None:
+    """Reject non-finite or pathological gradients, not normal clip-threshold exceedance."""
     if not math.isfinite(loss):
         raise FloatingPointError(f"Aborting smoke training: non-finite loss ({loss}).")
-    if not math.isfinite(gradient_norm) or gradient_norm > max_grad_norm:
+    if not math.isfinite(gradient_norm) or gradient_norm > safety_grad_norm:
         raise FloatingPointError(
             f"Aborting smoke training: invalid/exploding gradient norm ({gradient_norm})."
         )

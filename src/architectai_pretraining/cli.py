@@ -1,6 +1,7 @@
 """Command Line Interface for ArchitectAI Domain Pretraining Corpus Pipeline."""
 
 import argparse
+import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -198,8 +199,15 @@ def main() -> None:
     dapt_readiness = dapt_actions.add_parser("readiness", help="Generate Stage 4.1 GO/NO-GO report")
     dapt_readiness.add_argument("--curated-dir", default="data/final/curated")
     dapt_readiness.add_argument("--output-dir", default="data/training")
+    dapt_final_readiness = dapt_actions.add_parser("final-readiness", help="Generate Stage 4.2 final report")
+    dapt_final_readiness.add_argument("--curated-dir", default="data/final/curated")
+    dapt_final_readiness.add_argument("--output-dir", default="data/training")
+    dapt_final_readiness.add_argument("--archive", default="data/training/architectai_dapt_dataset_v2.zip")
     dapt_smoke = dapt_actions.add_parser("smoke", help="Show guarded Stage 5A smoke execution requirements")
     dapt_smoke.add_argument("--max-steps", type=int, default=20)
+    dapt_smoke.add_argument("--config", default="configs/dapt.yaml")
+    dapt_smoke.add_argument("--output-dir", default=None)
+    dapt_smoke.add_argument("--resume-from", default=None)
 
     args = parser.parse_args()
 
@@ -238,10 +246,31 @@ def main() -> None:
                 print("Blocking reasons:")
                 for reason in result["blocking_issues"]:
                     print(f"- {reason}")
+        elif args.dapt_action == "final-readiness":
+            from architectai_pretraining.training.final_readiness import (
+                generate_final_readiness_report,
+            )
+
+            result = generate_final_readiness_report(args.curated_dir, args.output_dir, args.archive)
+            for key in ("READY_FOR_COLAB", "READY_TO_RUN_REAL_BASELINE", "READY_FOR_STAGE_5A_REAL_SMOKE", "GO_FOR_FULL_DAPT"):
+                print(f"{key}={str(result[key]).lower()}")
         else:
             if args.max_steps < 1 or args.max_steps > 50:
                 raise ValueError("Stage 5A smoke must use 1-50 steps.")
-            print("Smoke harness is prepared; run only on Colab after dapt verify-data and GPU preflight.")
+            from architectai_pretraining.manifest import CurationManifest
+            from architectai_pretraining.training.runner import (
+                load_smoke_config,
+                run_smoke_training,
+            )
+
+            smoke_config = load_smoke_config(args.config, args.output_dir)
+            smoke_config = dataclasses.replace(smoke_config, max_steps=args.max_steps)
+            curated = Path("data/final/curated")
+            manifest = CurationManifest(**json.loads((curated / "curation_manifest.json").read_text(encoding="utf-8")))
+            train_packed = json.loads((Path("data/training/packed") / "train_manifest.json").read_text(encoding="utf-8"))
+            validation_packed = json.loads((Path("data/training/packed") / "validation_manifest.json").read_text(encoding="utf-8"))
+            result = run_smoke_training(smoke_config, manifest.output_corpus_fingerprint, train_packed["fingerprint"], validation_packed["fingerprint"], args.resume_from)
+            print(json.dumps(result, indent=2))
         return
 
     if args.command == "benchmark":
