@@ -28,6 +28,22 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+tokenization = [
+    "transformers>=4.51,<5",
+    "tokenizers>=0.21,<1",
+]
+benchmark = [
+    "transformers>=4.51,<5",
+    "accelerate>=1.0,<2",
+    "bitsandbytes>=0.43,<1",
+]
+training = [
+    "torch>=2.3",
+    "transformers>=4.51,<5",
+    "datasets>=3.0,<4",
+    "accelerate>=1.0,<2",
+    "peft>=0.14,<1",
+]
 dev = [
     "pytest>=7.0.0",
     "ruff>=0.1.0",
@@ -51,7 +67,7 @@ select = ["E", "F", "W", "I", "N", "UP", "B", "C4"]
 ignore = ["E501"]
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.12"
 cache_dir = "scratch/mypy_cache"
 strict = true
 warn_return_any = true
@@ -67,3 +83,5 @@ pythonpath = ["src"]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 addopts = "-v --basetemp=scratch/pytest_tmp"
+
+

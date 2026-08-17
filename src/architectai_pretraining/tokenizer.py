@@ -1,9 +1,13 @@
 """Tokenizer abstraction and Hugging Face token counter implementation."""
 
+import hashlib
 import logging
 from typing import Protocol
 
 logger = logging.getLogger(__name__)
+
+QWEN3_TOKENIZER_IDENTIFIER = "Qwen/Qwen3-8B"
+QWEN3_TOKENIZER_REVISION = "main"
 
 
 class TokenCounter(Protocol):
@@ -17,14 +21,19 @@ class TokenCounter(Protocol):
         """Return token IDs for the given text."""
         ...
 
+    @property
+    def eos_token_id(self) -> int:
+        """Return EOS token ID used to separate documents."""
+        ...
+
 
 class HuggingFaceTokenCounter:
     """Production token counter using Hugging Face AutoTokenizer (Qwen family)."""
 
     def __init__(
         self,
-        identifier: str = "Qwen/Qwen2.5-1.5B",
-        revision: str = "main",
+        identifier: str = QWEN3_TOKENIZER_IDENTIFIER,
+        revision: str = QWEN3_TOKENIZER_REVISION,
         fallback_allowed_in_prod: bool = False,
     ) -> None:
         self.identifier = identifier
@@ -64,6 +73,13 @@ class HuggingFaceTokenCounter:
             return MockTokenCounter().count(text)
         raise RuntimeError("Tokenizer is uninitialized.")
 
+    @property
+    def eos_token_id(self) -> int:
+        """Return the tokenizer EOS token required for document boundaries."""
+        if self._tokenizer is None or self._tokenizer.eos_token_id is None:
+            raise RuntimeError("Production tokenizer has no EOS token ID.")
+        return int(self._tokenizer.eos_token_id)
+
     def tokenize(self, text: str) -> list[int]:
         if self._tokenizer is not None:
             res: list[int] = list(self._tokenizer.encode(text))
@@ -84,5 +100,31 @@ class MockTokenCounter:
 
     def tokenize(self, text: str) -> list[int]:
         words = text.split()
-        return [hash(w) % 100000 for w in words]
+        return [int.from_bytes(hashlib.sha256(w.encode("utf-8")).digest()[:4], "big") % 100000 for w in words]
+
+    @property
+    def eos_token_id(self) -> int:
+        return 0
+
+
+class CachingTokenCounter:
+    """Memoize exact counts during a single curation build without changing IDs."""
+
+    def __init__(self, delegate: TokenCounter) -> None:
+        self.delegate = delegate
+        self._counts: dict[str, int] = {}
+
+    def count(self, text: str) -> int:
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        if digest not in self._counts:
+            self._counts[digest] = self.delegate.count(text)
+        return self._counts[digest]
+
+    def tokenize(self, text: str) -> list[int]:
+        return self.delegate.tokenize(text)
+
+    @property
+    def eos_token_id(self) -> int:
+        return self.delegate.eos_token_id
+
 
