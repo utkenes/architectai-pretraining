@@ -33,7 +33,9 @@ class HuggingFaceTokenCounter:
         self._tokenizer = None
 
         try:
-            from transformers import AutoTokenizer  # type: ignore[import-not-found,import-untyped,unused-ignore]
+            from transformers import (
+                AutoTokenizer,  # type: ignore[import-not-found,import-untyped,unused-ignore]
+            )
 
             logger.info("Loading tokenizer '%s' (revision: %s)...", identifier, revision)
             self._tokenizer = AutoTokenizer.from_pretrained(
@@ -83,3 +85,4 @@ class MockTokenCounter:
     def tokenize(self, text: str) -> list[int]:
         words = text.split()
         return [hash(w) % 100000 for w in words]
+
