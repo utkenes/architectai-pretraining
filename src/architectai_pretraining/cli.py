@@ -1,6 +1,7 @@
 """Command Line Interface for ArchitectAI Domain Pretraining Corpus Pipeline."""
 
 import argparse
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -182,7 +183,66 @@ def main() -> None:
         "--mock", action="store_true", help="Run using mock inference for infrastructure validation"
     )
 
+    dapt_parser = subparsers.add_parser("dapt", help="Stage 5 DAPT preparation and Colab checks")
+    dapt_actions = dapt_parser.add_subparsers(dest="dapt_action", required=True)
+    dapt_actions.add_parser("preflight", help="Inspect GPU and dependency capability")
+    dapt_verify = dapt_actions.add_parser("verify-data", help="Verify a Colab dataset package before model loading")
+    dapt_verify.add_argument("--manifest", required=True, help="Path to architectai_dapt_dataset_v1.zip")
+    dapt_package = dapt_actions.add_parser("package-data", help="Create checksum-verified curated dataset package")
+    dapt_package.add_argument("--curated-dir", default="data/final/curated")
+    dapt_package.add_argument("--output", default="data/training/architectai_dapt_dataset_v1.zip")
+    dapt_pack = dapt_actions.add_parser("pack", help="Prepare deterministic causal-LM train and validation JSONL")
+    dapt_pack.add_argument("--curated-dir", default="data/final/curated")
+    dapt_pack.add_argument("--output-dir", default="data/training/packed")
+    dapt_pack.add_argument("--sequence-length", type=int, default=2048)
+    dapt_readiness = dapt_actions.add_parser("readiness", help="Generate Stage 4.1 GO/NO-GO report")
+    dapt_readiness.add_argument("--curated-dir", default="data/final/curated")
+    dapt_readiness.add_argument("--output-dir", default="data/training")
+    dapt_smoke = dapt_actions.add_parser("smoke", help="Show guarded Stage 5A smoke execution requirements")
+    dapt_smoke.add_argument("--max-steps", type=int, default=20)
+
     args = parser.parse_args()
+
+    if args.command == "dapt":
+        if args.dapt_action == "preflight":
+            from architectai_pretraining.training.preflight import inspect_environment
+
+            print(json.dumps(inspect_environment(), indent=2))
+        elif args.dapt_action == "verify-data":
+            from architectai_pretraining.training.package import verify_dataset_package
+
+            print(json.dumps(verify_dataset_package(args.manifest), indent=2))
+        elif args.dapt_action == "package-data":
+            from architectai_pretraining.training.package import create_dataset_package
+
+            print(json.dumps(create_dataset_package(args.curated_dir, args.output), indent=2))
+        elif args.dapt_action == "pack":
+            from architectai_pretraining.tokenizer import HuggingFaceTokenCounter
+            from architectai_pretraining.training.data import pack_documents
+
+            tokenizer = HuggingFaceTokenCounter()
+            curated = Path(args.curated_dir)
+            output = Path(args.output_dir)
+            for split in ("train", "validation"):
+                packed = pack_documents(read_jsonl(curated / f"{split}.jsonl"), tokenizer, args.sequence_length)
+                packed.write_jsonl(output / f"{split}.jsonl")
+                packed.write_manifest(output / f"{split}_manifest.json")
+                print(f"{split}: {packed.statistics.sequence_count} sequences; fingerprint={packed.fingerprint}")
+        elif args.dapt_action == "readiness":
+            from architectai_pretraining.training.readiness import generate_readiness_report
+
+            result = generate_readiness_report(args.curated_dir, args.output_dir)
+            for key in ("READY_FOR_COLAB_BASELINE", "READY_FOR_STAGE_5A_SMOKE", "GO_FOR_FULL_DAPT"):
+                print(f"{key}={str(result[key]).lower()}")
+            if result["blocking_issues"]:
+                print("Blocking reasons:")
+                for reason in result["blocking_issues"]:
+                    print(f"- {reason}")
+        else:
+            if args.max_steps < 1 or args.max_steps > 50:
+                raise ValueError("Stage 5A smoke must use 1-50 steps.")
+            print("Smoke harness is prepared; run only on Colab after dapt verify-data and GPU preflight.")
+        return
 
     if args.command == "benchmark":
         from architectai_pretraining.benchmark.contamination import check_benchmark_against_corpus

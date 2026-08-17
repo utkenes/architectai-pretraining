@@ -1,0 +1,28 @@
+# Stage 5 pilot defaults. Hardware inspection in Colab decides the actual mode.
+model:
+  identifier: "Qwen/Qwen3-8B"
+  revision: "main"
+tokenizer:
+  identifier: "Qwen/Qwen3-8B"
+  revision: "main"
+data:
+  train_path: "data/training/packed/train.jsonl"
+  validation_path: "data/training/packed/validation.jsonl"
+  sequence_length: 2048
+training:
+  output_dir: "outputs/dapt-smoke"
+  seed: 42
+  gradient_checkpointing: true
+  bf16: auto
+  fp16: auto
+  gradient_accumulation_steps: 8
+  learning_rate: 0.00002
+  warmup_ratio: 0.03
+  weight_decay: 0.1
+  max_grad_norm: 1.0
+  logging_steps: 5
+  eval_steps: 10
+  save_steps: 10
+  max_steps: 20
+strategy:
+  mode: "undecided" # choose full_parameter, lora, or qlora after Colab GPU detection

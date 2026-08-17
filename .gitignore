@@ -30,6 +30,10 @@ ENV/
 # Data processing outputs
 data/cleaned/
 data/final/
+data/training/
+data/benchmark/results/
+outputs/
+checkpoints/
 *.jsonl
 !data/benchmark/architectai_v1.jsonl
 
