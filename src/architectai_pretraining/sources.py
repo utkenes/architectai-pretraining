@@ -640,10 +640,12 @@ class HttpDocumentationSourceAdapter(BaseSourceAdapter):
 
 
 def _extract_markdown_title(content: str, default_stem: str) -> str:
-    """Extract document title from first H1 header or format fallback stem."""
+    """Extract Markdown or plain-text AsciiDoc document title."""
     for line in content.splitlines():
         stripped = line.strip()
         if stripped.startswith("# "):
+            return stripped[2:].strip()
+        if stripped.startswith("= "):
             return stripped[2:].strip()
     return default_stem.replace("_", " ").replace("-", " ").title()
 

@@ -3,6 +3,7 @@
 import pytest
 
 from architectai_pretraining.sources import (
+    LocalDirectorySourceAdapter,
     SourceConfig,
     detect_spdx_license,
     get_adapter,
@@ -108,3 +109,18 @@ def test_local_file_source_adapter(tmp_path: pytest.TempPathFactory) -> None:
     assert docs[0].title == "High Availability Architecture"
     assert docs[0].metadata["license_source"] == "declared_manifest"
     assert docs[0].metadata["verified_license_id"] == "CC-BY-4.0"
+
+
+def test_local_source_ingests_asciidoc_with_heading(tmp_path: pytest.TempPathFactory) -> None:
+    docs_dir = tmp_path / "docs"  # type: ignore[operator]
+    docs_dir.mkdir()
+    (docs_dir / "resilience.adoc").write_text(
+        "= Circuit Breaker\n\nA circuit breaker protects a distributed system.", encoding="utf-8"
+    )
+    config = SourceConfig(
+        id="resilience", name="Resilience", category="reliability", type="local_directory",
+        path=str(docs_dir), license_id="Apache-2.0", include_patterns=["*.adoc"],
+    )
+    documents = LocalDirectorySourceAdapter(config).ingest()
+    assert documents[0].title == "Circuit Breaker"
+    assert documents[0].metadata["relative_path"] == "resilience.adoc"
