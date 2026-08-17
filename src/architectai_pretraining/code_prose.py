@@ -24,7 +24,7 @@ class CodeProseAnalyzer:
 
     def analyze(self, doc: CorpusDocument, token_counter: TokenCounter) -> CodeProseMetrics:
         text = doc.text
-        code_blocks = re.findall(r"```[\s\S]*?```", text)
+        code_blocks = re.findall(r"```[\s\S]*?```|\[source[^\]]*\]\s*----[\s\S]*?----", text)
         code_text = "\n".join(code_blocks)
 
         total_tokens = token_counter.count(text)

@@ -177,12 +177,12 @@ sources:
     license_id: "Apache-2.0"
     language: en
     include_patterns:
-      - "docs/**/*.md"
-      - "*.md"
-      - "docs/**/*.adoc"
-      - "*.adoc"
+      - "README.adoc"
+      - "resilience4j-*/README.adoc"
     exclude_patterns:
       - "LICENSE*"
+      - "CONTRIBUTING.adoc"
+      - "RELEASENOTES.adoc"
     metadata:
       repository_owner: "resilience4j"
       domain: "reliability/resilience"
@@ -196,9 +196,10 @@ sources:
     license_id: "CC-BY-NC-SA-4.0"
     language: en
     include_patterns:
-      - "**/*.md"
+      - "docs/**/*.md"
     exclude_patterns:
       - "LICENSE*"
+      - "docs/decisions/adr-template.md"
     metadata:
       repository_owner: "joelparkerhenderson"
       domain: "architecture decision records"
@@ -213,9 +214,10 @@ sources:
     license_id: "MIT"
     language: en
     include_patterns:
-      - "**/*.md"
+      - "docs/**/*.md"
     exclude_patterns:
       - "LICENSE*"
+      - "docs/decisions/adr-template.md"
     metadata:
       repository_owner: "adr"
       domain: "architecture decision records"
@@ -223,7 +225,7 @@ sources:
   - id: ddd_crew_resources
     name: "DDD Crew Domain-Driven Design Resources"
     category: domain_driven_design
-    enabled: true
+    enabled: false
     type: git_repository
     url: "https://github.com/ddd-crew/free-ddd-learning-resources.git"
     license_id: "CC-BY-SA-4.0"
@@ -235,6 +237,7 @@ sources:
     metadata:
       repository_owner: "ddd-crew"
       domain: "domain-driven design"
+      disabled_reason: "DDD_DATA_INSUFFICIENT=true: repository currently contains only a license and an external-links README, not sufficiently licensed explanatory DDD prose."
 
   # Disabled sources documenting unverified licenses or commercial restriction
   - id: commercial_architecture_blog

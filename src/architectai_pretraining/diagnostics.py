@@ -105,6 +105,25 @@ def write_manual_review_sample(
     output_path.write_text("\n".join(lines), encoding="utf-8")
 
 
+def generate_license_audit(documents: list[Any], output_dir: Path) -> dict[str, Any]:
+    """Record retained-license evidence; any missing evidence is a hard finding."""
+    unverified = [
+        document.id
+        for document in documents
+        if not (document.license_id and document.metadata.get("verified_license_id"))
+    ]
+    by_license: dict[str, int] = {}
+    for document in documents:
+        license_id = str(document.metadata.get("verified_license_id") or document.license_id or "unverified")
+        by_license[license_id] = by_license.get(license_id, 0) + 1
+    payload = {"unverified_final_documents": len(unverified), "unverified_document_ids": unverified, "documents_by_verified_license": by_license}
+    (output_dir / "license_audit.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    lines = ["# License Audit", "", f"unverified_final_documents = {len(unverified)}", "", "| License | Documents |", "|---|---:|"]
+    lines.extend(f"| `{license_id}` | {count} |" for license_id, count in sorted(by_license.items()))
+    (output_dir / "license_audit.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return payload
+
+
 @dataclass
 class SourceDiagnosticResult:
     source_id: str

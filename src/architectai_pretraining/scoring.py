@@ -133,11 +133,12 @@ class DocumentQualityScorer:
         prose_density = alpha_count / max(1, char_count)
 
         # 4. Heading Structure Density
-        heading_count = len(re.findall(r"^#{1,6}\s+", text, re.MULTILINE))
+        # Markdown and AsciiDoc both carry meaningful document structure.
+        heading_count = len(re.findall(r"^(?:#{1,6}\s+|={1,6}\s+)", text, re.MULTILINE))
         heading_density = min(1.0, heading_count / 3.0)
 
         # 5. Code vs Prose Balance
-        code_blocks = re.findall(r"```[\s\S]*?```", text)
+        code_blocks = re.findall(r"```[\s\S]*?```|\[source[^\]]*\]\s*----[\s\S]*?----", text)
         code_chars = sum(len(b) for b in code_blocks)
         code_ratio = code_chars / max(1, char_count)
         balance_score = 1.0 - min(1.0, code_ratio * 1.2)

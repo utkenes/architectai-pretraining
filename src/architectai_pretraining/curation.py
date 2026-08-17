@@ -14,6 +14,7 @@ from architectai_pretraining.cleaner import BoilerplateCleaner
 from architectai_pretraining.code_prose import CodeProseAnalyzer
 from architectai_pretraining.diagnostics import (
     SourceDiagnosticsEngine,
+    generate_license_audit,
     generate_source_audit,
     write_manual_review_sample,
 )
@@ -413,6 +414,7 @@ class CurationPipeline:
             ledger_entries,
             self.curated_dir,
         )
+        generate_license_audit(curated_docs, self.curated_dir)
         write_manual_review_sample(
             curated_docs,
             doc_tokens_map,

@@ -240,6 +240,11 @@ def matches_patterns(
 
 def extract_sparse_checkout_dirs(include_patterns: list[str] | None) -> list[str]:
     """Extract top-level directory names from include patterns for git sparse checkout."""
+    # Root-level patterns (for example ``*.adoc``) cannot be represented by a
+    # directory-only sparse checkout. Use a complete checkout so source recovery
+    # cannot silently discard valid root or module documentation.
+    if include_patterns and any("/" not in pattern for pattern in include_patterns):
+        return []
     sparse_dirs: set[str] = set()
     if include_patterns:
         for pat in include_patterns:
@@ -459,6 +464,23 @@ class GitRepositorySourceAdapter(BaseSourceAdapter):
                     raise RuntimeError(
                         f"Failed to clone git repo '{self.config.url}': {res.stderr.strip()}"
                     )
+        elif not sparse_dirs:
+            # A cache created for an earlier, narrower manifest may still be
+            # sparse. Disable it before discovery to expose current patterns.
+            sparse_status = subprocess.run(
+                ["git", "sparse-checkout", "list"],
+                cwd=self.repo_cache_dir,
+                capture_output=True,
+                text=True,
+            )
+            if sparse_status.returncode == 0:
+                subprocess.run(
+                    ["git", "sparse-checkout", "disable"],
+                    cwd=self.repo_cache_dir,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
         return self.repo_cache_dir
 
     def _get_commit_sha(self, repo_dir: Path) -> str:
