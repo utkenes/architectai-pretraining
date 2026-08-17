@@ -82,6 +82,8 @@ cd architectai-pretraining
 
 # Install in editable mode with development tools
 pip install -e ".[dev]"
+# For real Qwen3 tokenization, baseline inference, or Colab preparation:
+pip install -e ".[tokenization,training]"
 ```
 
 ---
@@ -208,7 +210,17 @@ pytest -v
 
 ## 11. What Comes Next
 
-* **Tokenizer Integration**: Plug base model tokenizers (Qwen2.5 / Llama 3) into `stats.py` to compute exact BPE token counts.
-* **Remote Ingestion Adapters**: Implement `GitRepositorySourceAdapter` and `HttpDocumentationSourceAdapter`.
-* **Near-Deduplication**: Add MinHash / LSH near-duplicate filtering.
-* **Pretraining Execution**: Feed `data/final/train.jsonl` to distributed causal language modeling training frameworks (Megatron-LM, HuggingFace Trainer, or Unsloth).
+## 12. Stage 4.1 / Colab preparation
+
+Production token counts use the pinned `Qwen/Qwen3-8B` tokenizer at revision `main`; approximate counters are test-only. Curate with the real tokenizer, then create and validate the transfer artifact before any model is loaded:
+
+```bash
+architectai-pretraining curate
+architectai-pretraining dapt package-data
+architectai-pretraining dapt verify-data --manifest data/training/architectai_dapt_dataset_v1.zip
+architectai-pretraining dapt preflight
+```
+
+The package contains only curated split files and manifests, never raw repository clones, benchmark scenarios, checkpoints, or model weights. `dapt preflight` is deliberately conservative: a T4-class GPU is not treated as suitable for full-parameter Qwen3-8B DAPT. The Stage 5A decision between full-parameter, LoRA, or QLoRA is made only after inspecting the actual Colab hardware. LoRA/QLoRA update adapters, not all base parameters.
+
+`configs/dapt.yaml` defines pilot defaults for raw-document causal language modeling. It does not apply chat templates or create SFT records. Stage 5A smoke execution is intentionally limited to 1–50 steps and must validate finite loss, gradients, checkpoint metadata, and resume behavior before a full DAPT decision.

@@ -155,7 +155,7 @@ def generate_corpus_audit_report(
         md.append(f"| `{ev.context_length}` | {ev.natively_fitting_pct:.1f}% | {ev.requiring_splitting_pct:.1f}% | {ev.estimated_sequence_count:,} | {ev.packing_efficiency_pct:.1f}% |")
     md.append("")
     md.append("**Recommended Sequence Length for First DAPT Pilot:** `2048` tokens")
-    md.append("- **Justification:** A 2048-token context window fits ~53% of architectural documents natively while requiring minimal chunking for larger KEPs and design specs. It balances GPU memory efficiency (fitting comfortably within single 24GB/40GB GPU VRAM allocations without OOM during gradient accumulation) with full architectural context capture.")
+    md.append("- **Justification:** 2048 is the pilot default pending Colab GPU inspection. It preserves useful architectural context while keeping memory pressure lower than 4096; it does not imply that full-parameter Qwen3-8B training fits a T4-class GPU.")
     md.append("")
 
     md.append("---")
