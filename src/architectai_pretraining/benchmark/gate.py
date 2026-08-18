@@ -140,16 +140,23 @@ def run_base_vs_finetuned_gate(
 
     root = Path(output_dir)
     base_runner = BenchmarkRunner(dataset, base_config, root / "base", use_mock=False)
-    _, base_evaluations = base_runner.run()
+    try:
+        _, base_evaluations = base_runner.run()
+        base_outputs = list(base_runner._load_completed_raw_outputs().values())
+    finally:
+        base_runner.release_model()
+
     finetuned_config = replace(base_config, adapter_path=str(adapter_path))
     finetuned_runner = BenchmarkRunner(dataset, finetuned_config, root / "finetuned", use_mock=False)
-    _, finetuned_evaluations = finetuned_runner.run()
+    try:
+        _, finetuned_evaluations = finetuned_runner.run()
+        finetuned_outputs = list(finetuned_runner._load_completed_raw_outputs().values())
+    finally:
+        finetuned_runner.release_model()
     prompts = {sample.id: format_benchmark_prompt(sample) for sample in dataset.samples}
     result = compare_base_to_finetuned(
-        summarize_behavior(prompts, list(base_runner._load_completed_raw_outputs().values()), base_evaluations),
-        summarize_behavior(
-            prompts, list(finetuned_runner._load_completed_raw_outputs().values()), finetuned_evaluations
-        ),
+        summarize_behavior(prompts, base_outputs, base_evaluations),
+        summarize_behavior(prompts, finetuned_outputs, finetuned_evaluations),
     )
     write_quality_gate(root / "quality_gate.json", result)
     if not result.passed:

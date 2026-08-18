@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import time
+from gc import collect
 from pathlib import Path
 from typing import Any
 
@@ -66,6 +67,19 @@ class BenchmarkRunner:
         self.model: Any = None
         self.tokenizer: Any = None
 
+    def release_model(self) -> None:
+        """Release model references before the gate loads its next 8B model."""
+        self.model = None
+        self.tokenizer = None
+        collect()
+        try:
+            import torch  # type: ignore[import-not-found]
+
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except ImportError:
+            pass
+
     def _load_completed_raw_outputs(self) -> dict[str, RawOutput]:
         """Loads previously saved raw outputs to allow resumable execution."""
         completed: dict[str, RawOutput] = {}
@@ -105,7 +119,7 @@ class BenchmarkRunner:
 
         logger.info("Initializing HuggingFace model %s...", self.config.model_identifier)
         try:
-            import torch  # type: ignore[import-not-found]
+            import torch
             from transformers import (
                 AutoModelForCausalLM,
                 AutoTokenizer,

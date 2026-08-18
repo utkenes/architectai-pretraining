@@ -1,12 +1,22 @@
 """Regression tests for behavioral DAPT promotion gates."""
 
 import json
+from pathlib import Path
 
 import pytest
 
 from architectai_pretraining.benchmark.dataset import BenchmarkDataset
-from architectai_pretraining.benchmark.gate import compare_base_to_finetuned, summarize_behavior
-from architectai_pretraining.benchmark.models import EvaluationResult, InferenceConfig, RawOutput
+from architectai_pretraining.benchmark.gate import (
+    compare_base_to_finetuned,
+    run_base_vs_finetuned_gate,
+    summarize_behavior,
+)
+from architectai_pretraining.benchmark.models import (
+    BenchmarkSample,
+    EvaluationResult,
+    InferenceConfig,
+    RawOutput,
+)
 from architectai_pretraining.benchmark.runner import BenchmarkRunner
 
 
@@ -78,3 +88,38 @@ def test_adapter_identity_mismatch_is_rejected_before_peft_load(tmp_path: pytest
     runner.model = object()
     with pytest.raises(ValueError, match="base model"):
         runner._load_verified_adapter()
+
+
+def test_gate_releases_base_before_loading_4bit_adapter(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    events: list[str] = []
+    configs: list[InferenceConfig] = []
+    sample = BenchmarkSample("one", "test", "easy", "Small team payment system.", "Recommend an approach.")
+
+    class FakeRunner:
+        def __init__(self, dataset: BenchmarkDataset, config: InferenceConfig, *args: object, **kwargs: object) -> None:
+            self.config = config
+            configs.append(config)
+
+        def run(self) -> tuple[object, list[EvaluationResult]]:
+            events.append("run-adapter" if self.config.adapter_path else "run-base")
+            return object(), [_evaluation("one")]
+
+        def _load_completed_raw_outputs(self) -> dict[str, RawOutput]:
+            return {
+                "one": _output(
+                    "one", "Use a modular monolith first and revisit service boundaries as ownership grows."
+                )
+            }
+
+        def release_model(self) -> None:
+            events.append("release-adapter" if self.config.adapter_path else "release-base")
+
+    monkeypatch.setattr("architectai_pretraining.benchmark.runner.BenchmarkRunner", FakeRunner)
+    result = run_base_vs_finetuned_gate(
+        BenchmarkDataset([sample]), InferenceConfig(quantization="4bit"), "adapter", tmp_path
+    )
+    assert result.passed
+    assert events == ["run-base", "release-base", "run-adapter", "release-adapter"]
+    assert [config.quantization for config in configs] == ["4bit", "4bit"]
