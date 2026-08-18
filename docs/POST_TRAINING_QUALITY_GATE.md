@@ -35,6 +35,13 @@ The command refuses mock inference, refuses adapters without
 model, revision, and tokenizer identity before it calls PEFT. It writes
 `quality_gate.json` and exits non-zero if the candidate is unsafe.
 
+The default smoke configuration preserves this 80-case v1 gate. To add the
+separate frozen 12-case diagnostic set, set
+`evaluation.diagnostic_dataset_path` in `configs/dapt.yaml`; it runs only after
+the v1 gate and writes results below `dapt_gate/diagnostic`. It never replaces or
+modifies benchmark v1. Both runs use 4-bit float16 inference and release the
+base model before loading the adapter so they fit QLoRA-class Colab GPUs.
+
 The gate rejects a run when either model has even one failure case in the
 12-case benchmark (which is already above the 5% threshold), or the finetuned model increases repetition, prompt
 echo, or answer-failure rate by more than 5 percentage points. It also rejects a
