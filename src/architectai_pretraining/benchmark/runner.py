@@ -24,6 +24,22 @@ from architectai_pretraining.benchmark.scoring import (
 logger = logging.getLogger(__name__)
 
 
+def _adapter_fingerprint(adapter_path: str | None) -> str:
+    """Fingerprint adapter contents so resumable results never mix checkpoints."""
+    if not adapter_path:
+        return ""
+    root = Path(adapter_path)
+    if not root.exists():
+        return "missing"
+    digest = hashlib.sha256()
+    for path in sorted(item for item in root.rglob("*") if item.is_file()):
+        digest.update(path.relative_to(root).as_posix().encode("utf-8"))
+        with path.open("rb") as handle:
+            while chunk := handle.read(1024 * 1024):
+                digest.update(chunk)
+    return digest.hexdigest()
+
+
 class BenchmarkRunner:
     """Orchestrates base Qwen model inference, raw output logging, and evaluation."""
 
@@ -39,6 +55,8 @@ class BenchmarkRunner:
         self.results_dir = Path(results_dir)
         self.results_dir.mkdir(parents=True, exist_ok=True)
         self.use_mock = use_mock
+        fingerprint_input = self.config.to_dict() | {"adapter_contents": _adapter_fingerprint(self.config.adapter_path)}
+        self._inference_fingerprint = hashlib.sha256(json.dumps(fingerprint_input, sort_keys=True).encode("utf-8")).hexdigest()
 
         self.raw_outputs_file = self.results_dir / "raw_outputs.jsonl"
         self.evaluations_file = self.results_dir / "evaluations.jsonl"
@@ -67,8 +85,10 @@ class BenchmarkRunner:
                 latency_seconds=float(item.get("latency_seconds", 0.0)),
                 timestamp=str(item.get("timestamp", "")),
                 is_mock=bool(item.get("is_mock", False)),
+                inference_fingerprint=str(item.get("inference_fingerprint", "")),
             )
-            completed[raw.sample_id] = raw
+            if raw.inference_fingerprint == self._inference_fingerprint:
+                completed[raw.sample_id] = raw
 
         return completed
 
@@ -76,6 +96,12 @@ class BenchmarkRunner:
         """Initializes HuggingFace Transformer model & tokenizer with quantization options."""
         if self.model is not None:
             return
+
+        if self.config.enable_thinking and not self.config.do_sample:
+            raise ValueError(
+                "Qwen3 thinking-mode evaluation must use sampling; use "
+                "enable_thinking=False for deterministic benchmark runs."
+            )
 
         logger.info("Initializing HuggingFace model %s...", self.config.model_identifier)
         try:
@@ -119,6 +145,40 @@ class BenchmarkRunner:
             device_map="auto" if self.config.device == "cuda" else None,
             trust_remote_code=True,
         )
+
+        if self.config.adapter_path:
+            self._load_verified_adapter()
+
+    def _load_verified_adapter(self) -> None:
+        """Load a PEFT adapter only after proving its base-model identity.
+
+        Evaluating an adapter as if it were a standalone checkpoint silently gives
+        meaningless results.  Stage 5 checkpoints always include metadata, so a
+        missing or mismatched metadata file is an evaluation error, not a warning.
+        """
+        adapter_path = Path(self.config.adapter_path or "")
+        adapter_config_path = adapter_path / "adapter_config.json"
+        metadata_path = Path(self.config.checkpoint_metadata_path or adapter_path.parent / "checkpoint_metadata.json")
+        if not adapter_config_path.exists() or not metadata_path.exists():
+            raise ValueError(
+                "Finetuned evaluation requires adapter_config.json and checkpoint_metadata.json."
+            )
+        adapter_config = json.loads(adapter_config_path.read_text(encoding="utf-8"))
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        expected_base = self.config.model_identifier
+        if adapter_config.get("base_model_name_or_path") != expected_base:
+            raise ValueError("Adapter base model does not match benchmark model_identifier.")
+        if metadata.get("base_model_identifier") != expected_base:
+            raise ValueError("Checkpoint metadata base model does not match benchmark model_identifier.")
+        if metadata.get("base_revision") != self.config.revision:
+            raise ValueError("Checkpoint metadata revision does not match benchmark revision.")
+        if metadata.get("tokenizer_identifier") != self.config.tokenizer_identifier:
+            raise ValueError("Checkpoint metadata tokenizer does not match benchmark tokenizer.")
+        try:
+            from peft import PeftModel  # type: ignore[import-not-found]
+        except ImportError as err:
+            raise RuntimeError("PEFT is required to evaluate a finetuned adapter.") from err
+        self.model = PeftModel.from_pretrained(self.model, adapter_path, is_trainable=False)
 
     def _generate_mock_response(self, sample: BenchmarkSample) -> str:
         """Generates realistic structured mock responses for fast unit test verification."""
@@ -168,7 +228,10 @@ Implement circuit breakers, retries with exponential backoff, and dead-letter qu
             {"role": "user", "content": prompt},
         ]
         text_input = self.tokenizer.apply_chat_template(
-            messages, tokenize=False, add_generation_prompt=True
+            messages,
+            tokenize=False,
+            add_generation_prompt=True,
+            enable_thinking=self.config.enable_thinking,
         )
 
         inputs = self.tokenizer(text_input, return_tensors="pt").to(self.model.device)
@@ -179,6 +242,7 @@ Implement circuit breakers, retries with exponential backoff, and dead-letter qu
             max_new_tokens=self.config.max_new_tokens,
             temperature=self.config.temperature,
             do_sample=self.config.do_sample,
+            pad_token_id=self.tokenizer.eos_token_id,
         )
         latency = round(time.time() - start_time, 4)
         out_tokens = outputs.shape[1] - in_tokens
@@ -219,6 +283,7 @@ Implement circuit breakers, retries with exponential backoff, and dead-letter qu
                     output_tokens=out_tok,
                     latency_seconds=lat,
                     is_mock=self.use_mock,
+                    inference_fingerprint=self._inference_fingerprint,
                 )
                 completed_raw[sample.id] = raw_out
                 raw_outputs.append(raw_out)

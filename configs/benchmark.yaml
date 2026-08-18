@@ -11,9 +11,12 @@ model:
   device: "cuda"
 
 generation:
+  # Qwen3 defaults to thinking=True. The frozen benchmark deliberately disables
+  # it so greedy deterministic decoding is a valid, repeatable comparison.
+  enable_thinking: false
   temperature: 0.0
   do_sample: false
-  max_new_tokens: 1000
+  max_new_tokens: 768
 
 evaluator:
   type: "deterministic_proxy_v1"

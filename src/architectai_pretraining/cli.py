@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from architectai_pretraining.curation import CurationConfig, CurationPipeline
 from architectai_pretraining.diagnostics import SourceDiagnosticsEngine
 from architectai_pretraining.io import read_jsonl
@@ -156,7 +158,7 @@ def main() -> None:
         "action",
         nargs="?",
         default="baseline",
-        choices=["validate", "contamination-check", "run", "report", "baseline"],
+        choices=["validate", "contamination-check", "run", "report", "baseline", "gate"],
         help="Benchmark action to perform (default: baseline)",
     )
     bench_parser.add_argument(
@@ -169,17 +171,31 @@ def main() -> None:
         "--results-dir", default="data/benchmark/results/baseline", help="Directory to save benchmark results"
     )
     bench_parser.add_argument(
-        "--model", default="Qwen/Qwen3-8B", help="Base Qwen model identifier"
+        "--config", default="configs/benchmark.yaml", help="Benchmark inference configuration"
     )
     bench_parser.add_argument(
-        "--tokenizer", default="Qwen/Qwen3-8B", help="Tokenizer identifier"
+        "--model", default=None, help="Base Qwen model identifier"
     )
     bench_parser.add_argument(
-        "--quantization", default="none", choices=["none", "4bit", "8bit"], help="Inference quantization mode"
+        "--tokenizer", default=None, help="Tokenizer identifier"
     )
     bench_parser.add_argument(
-        "--device", default="cuda", help="Inference device (cuda/cpu)"
+        "--quantization", default=None, choices=["none", "4bit", "8bit"], help="Inference quantization mode"
     )
+    bench_parser.add_argument(
+        "--device", default=None, help="Inference device (cuda/cpu)"
+    )
+    bench_parser.add_argument(
+        "--adapter-path", default=None, help="PEFT adapter directory for a finetuned run or gate"
+    )
+    bench_parser.add_argument(
+        "--checkpoint-metadata", default=None, help="Checkpoint metadata path; defaults next to adapter"
+    )
+    bench_parser.add_argument(
+        "--enable-thinking", action=argparse.BooleanOptionalAction, default=None,
+        help="Override Qwen3 thinking mode (thinking requires sampling)",
+    )
+    bench_parser.add_argument("--max-new-tokens", type=int, default=None)
     bench_parser.add_argument(
         "--mock", action="store_true", help="Run using mock inference for infrastructure validation"
     )
@@ -277,6 +293,7 @@ def main() -> None:
     if args.command == "benchmark":
         from architectai_pretraining.benchmark.contamination import check_benchmark_against_corpus
         from architectai_pretraining.benchmark.dataset import load_benchmark_dataset
+        from architectai_pretraining.benchmark.gate import run_base_vs_finetuned_gate
         from architectai_pretraining.benchmark.models import InferenceConfig
         from architectai_pretraining.benchmark.report import generate_benchmark_reports
         from architectai_pretraining.benchmark.runner import BenchmarkRunner
@@ -311,15 +328,43 @@ def main() -> None:
                 print("  Clean: Zero benchmark contamination found in training corpus.")
             print()
 
-        if args.action in ("run", "baseline"):
+        if args.action in ("run", "baseline", "gate"):
+            benchmark_config = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
+            model_config = benchmark_config["model"]
+            generation_config = benchmark_config["generation"]
             inf_config = InferenceConfig(
-                model_identifier=args.model,
-                tokenizer_identifier=args.tokenizer,
-                quantization=args.quantization,
-                device=args.device,
+                model_identifier=args.model or model_config["identifier"],
+                revision=model_config["revision"],
+                tokenizer_identifier=args.tokenizer or model_config["tokenizer_identifier"],
+                quantization=args.quantization or model_config["quantization"],
+                dtype=model_config["dtype"],
+                device=args.device or model_config["device"],
+                temperature=float(generation_config["temperature"]),
+                do_sample=bool(generation_config["do_sample"]),
+                enable_thinking=(
+                    bool(generation_config["enable_thinking"])
+                    if args.enable_thinking is None else args.enable_thinking
+                ),
+                max_new_tokens=args.max_new_tokens or int(generation_config["max_new_tokens"]),
             )
 
-            print(f"Running benchmark inference (Mock={args.mock}, Model='{args.model}', Quantization='{args.quantization}')...")
+            if args.action == "gate":
+                if args.mock:
+                    raise ValueError("The base-vs-finetuned behavior gate cannot run in mock mode.")
+                if not args.adapter_path:
+                    raise ValueError("benchmark gate requires --adapter-path.")
+                gate_result = run_base_vs_finetuned_gate(dataset, inf_config, args.adapter_path, results_path)
+                print(json.dumps(gate_result.to_dict(), indent=2))
+                print("DAPT_BEHAVIOR_GATE=true")
+                return
+
+            inf_config = dataclasses.replace(
+                inf_config,
+                adapter_path=args.adapter_path,
+                checkpoint_metadata_path=args.checkpoint_metadata,
+            )
+
+            print(f"Running benchmark inference (Mock={args.mock}, Model='{inf_config.model_identifier}', Quantization='{inf_config.quantization}')...")
             runner = BenchmarkRunner(
                 dataset=dataset,
                 config=inf_config,

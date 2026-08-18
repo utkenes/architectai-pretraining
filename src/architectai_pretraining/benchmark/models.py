@@ -59,7 +59,10 @@ class InferenceConfig:
     device: str = "cuda"  # "cuda", "cpu"
     temperature: float = 0.0
     do_sample: bool = False
-    max_new_tokens: int = 1000
+    max_new_tokens: int = 768
+    enable_thinking: bool = False
+    adapter_path: str | None = None
+    checkpoint_metadata_path: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -72,6 +75,9 @@ class InferenceConfig:
             "temperature": self.temperature,
             "do_sample": self.do_sample,
             "max_new_tokens": self.max_new_tokens,
+            "enable_thinking": self.enable_thinking,
+            "adapter_path": self.adapter_path,
+            "checkpoint_metadata_path": self.checkpoint_metadata_path,
         }
 
 
@@ -90,6 +96,7 @@ class RawOutput:
         default_factory=lambda: datetime.now(UTC).isoformat()
     )
     is_mock: bool = False
+    inference_fingerprint: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -102,6 +109,7 @@ class RawOutput:
             "latency_seconds": self.latency_seconds,
             "timestamp": self.timestamp,
             "is_mock": self.is_mock,
+            "inference_fingerprint": self.inference_fingerprint,
         }
 
 
