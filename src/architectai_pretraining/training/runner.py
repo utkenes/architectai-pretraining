@@ -34,6 +34,7 @@ class SmokeRunConfig:
     strategy: Strategy
     max_steps: int
     learning_rate: float
+    warmup_ratio: float
     gradient_accumulation_steps: int
     max_grad_norm: float
     safety_grad_norm: float
@@ -42,6 +43,9 @@ class SmokeRunConfig:
     lora_alpha: int
     lora_dropout: float
     target_modules: list[str] | None
+    quality_gate_enabled: bool
+    benchmark_dataset_path: Path
+    benchmark_results_dir: Path
 
 
 def load_smoke_config(path: str | Path, output_dir: str | Path | None = None) -> SmokeRunConfig:
@@ -49,7 +53,7 @@ def load_smoke_config(path: str | Path, output_dir: str | Path | None = None) ->
     raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     model, tokenizer, data = raw["model"], raw["tokenizer"], raw["data"]
     training, strategy = raw["training"], raw["strategy"]
-    lora = raw.get("lora", {})
+    lora, evaluation = raw.get("lora", {}), raw.get("evaluation", {})
     mode = strategy.get("mode", "full_parameter")
     if mode not in {"full_parameter", "lora", "qlora"}:
         raise ValueError("strategy.mode must be full_parameter, lora, or qlora.")
@@ -59,11 +63,15 @@ def load_smoke_config(path: str | Path, output_dir: str | Path | None = None) ->
         train_path=Path(data["train_path"]), validation_path=Path(data["validation_path"]),
         output_dir=Path(output_dir or training["output_dir"]), strategy=mode,
         max_steps=int(training["max_steps"]), learning_rate=float(training["learning_rate"]),
+        warmup_ratio=float(training.get("warmup_ratio", 0.0)),
         gradient_accumulation_steps=int(training["gradient_accumulation_steps"]),
         max_grad_norm=float(training["max_grad_norm"]),
         safety_grad_norm=float(training.get("safety_grad_norm", 1000.0)), seed=int(training["seed"]),
         lora_rank=int(lora.get("r", 16)), lora_alpha=int(lora.get("alpha", 32)),
         lora_dropout=float(lora.get("dropout", 0.05)), target_modules=lora.get("target_modules"),
+        quality_gate_enabled=bool(evaluation.get("quality_gate_enabled", True)),
+        benchmark_dataset_path=Path(evaluation.get("benchmark_dataset_path", "data/benchmark/architectai_v1.jsonl")),
+        benchmark_results_dir=Path(evaluation.get("benchmark_results_dir", "data/benchmark/results/dapt_gate")),
     )
 
 
@@ -183,8 +191,19 @@ def run_smoke_training(
     elif resume_from:
         model = AutoModelForCausalLM.from_pretrained(Path(resume_from) / "model", **load_kwargs)
     model.gradient_checkpointing_enable()  # type: ignore[no-untyped-call]
-    optimizer = torch.optim.AdamW((parameter for parameter in model.parameters() if parameter.requires_grad), lr=config.learning_rate)
-    scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda _: 1.0)
+    optimizer = torch.optim.AdamW(
+        (parameter for parameter in model.parameters() if parameter.requires_grad),
+        lr=config.learning_rate,
+    )
+    warmup_steps = int(config.max_steps * config.warmup_ratio)
+
+    def _learning_rate_scale(step: int) -> float:
+        if warmup_steps and step < warmup_steps:
+            return (step + 1) / warmup_steps
+        remaining = max(1, config.max_steps - warmup_steps)
+        return max(0.0, (config.max_steps - step) / remaining)
+
+    scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, _learning_rate_scale)
     start_step = 0
     if resume_from:
         checkpoint = Path(resume_from)
@@ -194,23 +213,26 @@ def run_smoke_training(
     metrics_path = config.output_dir / "metrics.jsonl"
     model.train()
     for step in range(start_step + 1, config.max_steps + 1):
-        row = train_rows[(step - 1) % len(train_rows)]
-        validate_causal_lm_batch({key: [value] for key, value in row.items()}, int(model.config.vocab_size))
-        batch = _tensor_batch(row, device)
-        result = model(**batch)
-        loss = result.loss / config.gradient_accumulation_steps
-        if not math.isfinite(float(loss.detach().cpu())):
-            raise FloatingPointError(f"Aborting smoke training: non-finite loss at step {step}.")
-        loss.backward()
-        if step % config.gradient_accumulation_steps:
-            continue
+        step_losses: list[float] = []
+        optimizer.zero_grad(set_to_none=True)
+        for micro_step in range(config.gradient_accumulation_steps):
+            row_index = ((step - 1) * config.gradient_accumulation_steps + micro_step) % len(train_rows)
+            row = train_rows[row_index]
+            validate_causal_lm_batch({key: [value] for key, value in row.items()}, int(model.config.vocab_size))
+            batch = _tensor_batch(row, device)
+            loss = model(**batch).loss
+            raw_loss = float(loss.detach().cpu())
+            if not math.isfinite(raw_loss):
+                raise FloatingPointError(f"Aborting smoke training: non-finite loss at step {step}.")
+            step_losses.append(raw_loss)
+            (loss / config.gradient_accumulation_steps).backward()
         pre_norm = float(torch.nn.utils.clip_grad_norm_(model.parameters(), config.max_grad_norm))
         post_norm = min(pre_norm, config.max_grad_norm)
-        validate_loss_and_gradient(float(loss.detach().cpu()), pre_norm, config.safety_grad_norm)
+        mean_loss = sum(step_losses) / len(step_losses)
+        validate_loss_and_gradient(mean_loss, pre_norm, config.safety_grad_norm)
         optimizer.step()
         scheduler.step()
-        optimizer.zero_grad(set_to_none=True)
-        _write_metric(metrics_path, {"step": step, "loss": float(loss.detach().cpu()), "lr": scheduler.get_last_lr()[0], "pre_clip_gradient_norm": pre_norm, "post_clip_gradient_norm": post_norm, "allocated_vram": torch.cuda.memory_allocated(), "reserved_vram": torch.cuda.memory_reserved()})
+        _write_metric(metrics_path, {"step": step, "loss": mean_loss, "lr": scheduler.get_last_lr()[0], "pre_clip_gradient_norm": pre_norm, "post_clip_gradient_norm": post_norm, "allocated_vram": torch.cuda.memory_allocated(), "reserved_vram": torch.cuda.memory_reserved()})
     model.eval()  # type: ignore[no-untyped-call]
     losses: list[float] = []
     with torch.no_grad():
@@ -219,4 +241,33 @@ def run_smoke_training(
     eval_loss = sum(losses) / len(losses)
     checkpoint = _save_checkpoint(model, optimizer, scheduler, config, config.max_steps, corpus_fingerprint, packed_train_fingerprint, packed_validation_fingerprint)
     _write_metric(metrics_path, {"step": config.max_steps, "eval_loss": eval_loss})
-    return {"checkpoint": str(checkpoint), "global_step": config.max_steps, "eval_loss": eval_loss, "strategy": config.strategy}
+    result: dict[str, Any] = {
+        "checkpoint": str(checkpoint), "global_step": config.max_steps,
+        "eval_loss": eval_loss, "strategy": config.strategy,
+    }
+    if config.quality_gate_enabled:
+        if config.strategy == "full_parameter":
+            raise RuntimeError(
+                "Full-parameter smoke checkpoint was saved, but automatic behavior gating "
+                "requires an adapter strategy. Do not promote this run."
+            )
+        from architectai_pretraining.benchmark.dataset import load_benchmark_dataset
+        from architectai_pretraining.benchmark.gate import run_base_vs_finetuned_gate
+        from architectai_pretraining.benchmark.models import InferenceConfig
+
+        del model
+        torch.cuda.empty_cache()
+        gate = run_base_vs_finetuned_gate(
+            load_benchmark_dataset(config.benchmark_dataset_path),
+            InferenceConfig(
+                model_identifier=config.model_identifier,
+                revision=config.model_revision,
+                tokenizer_identifier=config.tokenizer_identifier,
+                device="cuda",
+                enable_thinking=False,
+            ),
+            checkpoint / "model",
+            config.benchmark_results_dir,
+        )
+        result["quality_gate"] = gate.to_dict()
+    return result

@@ -5,7 +5,7 @@ from architectai_pretraining.models import CorpusDocument
 from architectai_pretraining.scoring import DocumentQualityScore
 from architectai_pretraining.tokenizer import MockTokenCounter
 from architectai_pretraining.training.data import pack_documents
-from architectai_pretraining.training.runner import discover_lora_targets
+from architectai_pretraining.training.runner import discover_lora_targets, load_smoke_config
 from architectai_pretraining.training.smoke import validate_causal_lm_batch
 
 
@@ -77,3 +77,11 @@ def test_lora_target_discovery_validates_runtime_modules() -> None:
         assert "absent" in str(error)
     else:
         raise AssertionError("Missing target module should fail before training.")
+
+
+def test_default_dapt_configuration_is_conservative_and_gated() -> None:
+    config = load_smoke_config("configs/dapt.yaml")
+    assert config.strategy == "qlora"
+    assert config.learning_rate <= 0.000005
+    assert config.target_modules == ["q_proj", "v_proj"]
+    assert config.quality_gate_enabled

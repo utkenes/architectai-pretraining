@@ -16,9 +16,10 @@ training:
   bf16: auto
   fp16: auto
   gradient_accumulation_steps: 8
-  learning_rate: 0.00002
-  warmup_ratio: 0.03
-  weight_decay: 0.1
+  # Conservative raw-document DAPT defaults. Promote only after the behavior gate passes.
+  learning_rate: 0.000005
+  warmup_ratio: 0.10
+  weight_decay: 0.01
   max_grad_norm: 1.0
   logging_steps: 5
   eval_steps: 10
@@ -32,12 +33,13 @@ optimizer:
 scheduler:
   name: "linear"
 strategy:
-  mode: "undecided" # explicitly select full_parameter, lora, or qlora after GPU detection
+  mode: "qlora" # conservative default; preflight must still confirm compatible CUDA hardware
 lora:
-  r: 16
-  alpha: 32
+  # q/v only is deliberately conservative to preserve instruction behavior.
+  r: 8
+  alpha: 16
   dropout: 0.05
-  target_modules: null # discovered and validated against the loaded Qwen3 architecture
+  target_modules: ["q_proj", "v_proj"]
 quantization:
   qlora_load_in_4bit: true
 checkpointing:
@@ -45,3 +47,7 @@ checkpointing:
   save_scheduler_state: true
 evaluation:
   max_validation_batches: 8
+  # Mandatory real base-vs-adapter gate after every adapter smoke run.
+  quality_gate_enabled: true
+  benchmark_dataset_path: "data/benchmark/architectai_v1.jsonl"
+  benchmark_results_dir: "data/benchmark/results/dapt_gate"
