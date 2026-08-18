@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import subprocess
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -53,8 +54,27 @@ def write_checkpoint_metadata(path: str | Path, metadata: CheckpointMetadata) ->
     Path(path).write_text(json.dumps(asdict(metadata), indent=2), encoding="utf-8")
 
 
+def normalize_config_for_hash(value: Any) -> Any:
+    """Make nested training configuration values canonically JSON serializable.
+
+    ``asdict(SmokeRunConfig)`` deliberately preserves Path fields, because their
+    values affect reproducibility.  Convert paths to POSIX strings rather than
+    dropping them, and recursively normalize the container types used in YAML
+    configuration.
+    """
+    if isinstance(value, Path):
+        return value.as_posix()
+    if isinstance(value, Mapping):
+        return {str(key): normalize_config_for_hash(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [normalize_config_for_hash(item) for item in value]
+    return value
+
+
 def config_hash(config: dict[str, Any]) -> str:
-    return hashlib.sha256(json.dumps(config, sort_keys=True).encode("utf-8")).hexdigest()
+    normalized = normalize_config_for_hash(config)
+    payload = json.dumps(normalized, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def current_git_sha() -> str:

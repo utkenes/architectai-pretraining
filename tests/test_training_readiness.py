@@ -1,5 +1,8 @@
 """Regression coverage for Stage 4.1 deterministic training preparation."""
 
+from dataclasses import asdict, replace
+from pathlib import Path
+
 from architectai_pretraining.balance import CorpusBalancer
 from architectai_pretraining.models import CorpusDocument
 from architectai_pretraining.scoring import DocumentQualityScore
@@ -10,7 +13,11 @@ from architectai_pretraining.training.runner import (
     discover_lora_targets,
     load_smoke_config,
 )
-from architectai_pretraining.training.smoke import validate_causal_lm_batch
+from architectai_pretraining.training.smoke import (
+    config_hash,
+    normalize_config_for_hash,
+    validate_causal_lm_batch,
+)
 
 
 def _doc(identifier: str, source: str, category: str, owner: str) -> CorpusDocument:
@@ -96,3 +103,16 @@ def test_default_dapt_configuration_is_conservative_and_gated() -> None:
 def test_adamw_settings_use_weight_decay_from_yaml() -> None:
     config = load_smoke_config("configs/dapt.yaml")
     assert adamw_settings(config) == {"lr": config.learning_rate, "weight_decay": 0.01}
+
+
+def test_checkpoint_config_hash_serializes_actual_smoke_config_paths_deterministically() -> None:
+    config = load_smoke_config("configs/dapt.yaml")
+    config_dict = asdict(config)
+    first = config_hash(config_dict)
+    second = config_hash(config_dict)
+    changed_path = replace(config, train_path=Path("data/training/packed/other-train.jsonl"))
+    assert first == second
+    assert first != config_hash(asdict(changed_path))
+    assert normalize_config_for_hash(
+        {"paths": [Path("one/two"), (Path("three/four"),)]}
+    ) == {"paths": ["one/two", ["three/four"]]}
