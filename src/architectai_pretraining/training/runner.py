@@ -35,6 +35,7 @@ class SmokeRunConfig:
     max_steps: int
     learning_rate: float
     warmup_ratio: float
+    weight_decay: float
     gradient_accumulation_steps: int
     max_grad_norm: float
     safety_grad_norm: float
@@ -45,7 +46,11 @@ class SmokeRunConfig:
     target_modules: list[str] | None
     quality_gate_enabled: bool
     benchmark_dataset_path: Path
+    diagnostic_dataset_path: Path | None
     benchmark_results_dir: Path
+    benchmark_quantization: str
+    benchmark_dtype: str
+    benchmark_device: str
 
 
 def load_smoke_config(path: str | Path, output_dir: str | Path | None = None) -> SmokeRunConfig:
@@ -57,6 +62,7 @@ def load_smoke_config(path: str | Path, output_dir: str | Path | None = None) ->
     mode = strategy.get("mode", "full_parameter")
     if mode not in {"full_parameter", "lora", "qlora"}:
         raise ValueError("strategy.mode must be full_parameter, lora, or qlora.")
+    diagnostic_dataset = evaluation.get("diagnostic_dataset_path")
     return SmokeRunConfig(
         model_identifier=model["identifier"], model_revision=model["revision"],
         tokenizer_identifier=tokenizer["identifier"], sequence_length=int(data["sequence_length"]),
@@ -64,6 +70,7 @@ def load_smoke_config(path: str | Path, output_dir: str | Path | None = None) ->
         output_dir=Path(output_dir or training["output_dir"]), strategy=mode,
         max_steps=int(training["max_steps"]), learning_rate=float(training["learning_rate"]),
         warmup_ratio=float(training.get("warmup_ratio", 0.0)),
+        weight_decay=float(training.get("weight_decay", 0.0)),
         gradient_accumulation_steps=int(training["gradient_accumulation_steps"]),
         max_grad_norm=float(training["max_grad_norm"]),
         safety_grad_norm=float(training.get("safety_grad_norm", 1000.0)), seed=int(training["seed"]),
@@ -71,7 +78,11 @@ def load_smoke_config(path: str | Path, output_dir: str | Path | None = None) ->
         lora_dropout=float(lora.get("dropout", 0.05)), target_modules=lora.get("target_modules"),
         quality_gate_enabled=bool(evaluation.get("quality_gate_enabled", True)),
         benchmark_dataset_path=Path(evaluation.get("benchmark_dataset_path", "data/benchmark/architectai_v1.jsonl")),
+        diagnostic_dataset_path=Path(diagnostic_dataset) if diagnostic_dataset else None,
         benchmark_results_dir=Path(evaluation.get("benchmark_results_dir", "data/benchmark/results/dapt_gate")),
+        benchmark_quantization=str(evaluation.get("benchmark_quantization", "4bit")),
+        benchmark_dtype=str(evaluation.get("benchmark_dtype", "float16")),
+        benchmark_device=str(evaluation.get("benchmark_device", "cuda")),
     )
 
 
@@ -119,6 +130,13 @@ def _tensor_batch(row: dict[str, list[int]], device: Any) -> dict[str, Any]:
 def _write_metric(path: Path, values: dict[str, Any]) -> None:
     with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps({"timestamp": datetime.now(UTC).isoformat(), **values}) + "\n")
+
+
+def adamw_settings(config: SmokeRunConfig) -> dict[str, float]:
+    """Expose optimizer settings so the YAML-to-optimizer contract is testable."""
+    if config.weight_decay < 0:
+        raise ValueError("training.weight_decay must be non-negative.")
+    return {"lr": config.learning_rate, "weight_decay": config.weight_decay}
 
 
 def _save_checkpoint(
@@ -193,7 +211,7 @@ def run_smoke_training(
     model.gradient_checkpointing_enable()  # type: ignore[no-untyped-call]
     optimizer = torch.optim.AdamW(
         (parameter for parameter in model.parameters() if parameter.requires_grad),
-        lr=config.learning_rate,
+        **adamw_settings(config),
     )
     warmup_steps = int(config.max_steps * config.warmup_ratio)
 
@@ -257,17 +275,24 @@ def run_smoke_training(
 
         del model
         torch.cuda.empty_cache()
+        gate_config = InferenceConfig(
+            model_identifier=config.model_identifier,
+            revision=config.model_revision,
+            tokenizer_identifier=config.tokenizer_identifier,
+            quantization=config.benchmark_quantization,
+            dtype=config.benchmark_dtype,
+            device=config.benchmark_device,
+            enable_thinking=False,
+        )
         gate = run_base_vs_finetuned_gate(
-            load_benchmark_dataset(config.benchmark_dataset_path),
-            InferenceConfig(
-                model_identifier=config.model_identifier,
-                revision=config.model_revision,
-                tokenizer_identifier=config.tokenizer_identifier,
-                device="cuda",
-                enable_thinking=False,
-            ),
-            checkpoint / "model",
-            config.benchmark_results_dir,
+            load_benchmark_dataset(config.benchmark_dataset_path), gate_config,
+            checkpoint / "model", config.benchmark_results_dir,
         )
         result["quality_gate"] = gate.to_dict()
+        if config.diagnostic_dataset_path:
+            diagnostic_gate = run_base_vs_finetuned_gate(
+                load_benchmark_dataset(config.diagnostic_dataset_path), gate_config,
+                checkpoint / "model", config.benchmark_results_dir / "diagnostic",
+            )
+            result["diagnostic_quality_gate"] = diagnostic_gate.to_dict()
     return result
